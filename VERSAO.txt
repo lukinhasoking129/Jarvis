@@ -1,0 +1,114 @@
+Jarvis Lucas 0.15.2
+
+Teia real e avisos silenciosos:
+- Relações persistidas memória-a-memória com IDs canônicos corrigidos entre SQLite e WebGL.
+- Layout 3D volumétrico determinístico, tubos físicos com direção/rótulo e seleção por adjacência real.
+- Agrupamentos literais secundários; nenhuma ligação inferida/fictícia; retícula orbital sem J gigante.
+- Formulário de relações aguarda confirmação da gravação, não confunde fila HTTP com sucesso.
+- Novo nó/proposta: popup nos três modos, pendência de revisão explícita; tarefa pronta: só Compacto.
+- Ambos silenciosos, genéricos e sem ativação/foco; preferência, deduplicação e permissões mantidas.
+
+HUD nativo e modos compartilhados:
+- Central grande normal; Painel HUD 420x560 no canto sempre no topo; Compacto esfera transparente 112x112.
+- Clique na esfera abre menu 240x360; arrastar reposiciona; todos os modos dão acesso aos outros dois.
+- Mesma BrowserWindow/página/renderer/sessão; rascunho, conversa e seleção preservados.
+- Host nativo offline com bridge restrita, hit-test circular e topmost Win32; sem fallback silencioso para aba.
+- Electron 25.7.0 já empacotado é legado; este incremento não atualiza o runtime nem promete FPS físico.
+
+Substituição da superfície desktop por web:
+- Inicialização em Painel/Compacto, bandeja e Ctrl+Alt+J não exibem mais o chat Tk antigo.
+- Central/Painel/Compacto compartilham página, conversa e runtime; configurações são diálogos auxiliares.
+- Fechamento/falha oferece lançador sem chat, sem reabrir navegador automaticamente.
+- Seleção/início/parada de conversa em Configurações; controle Parar disponível com sessão ocupada.
+- Wrapper nativo apenas se já construído; nenhuma instalação npm/build automático ao iniciar.
+- Uso e limites: DESIGN_DESKTOP.md; evidências próprias da substituição, sem inferência/hardware.
+
+Voz opcional VoiceStudio / OmniVoice (incremento atual):
+- Provedor HTTP local separado, perfil autorizado explícito e motor OmniVoice verificado antes/depois do WAV.
+- Seleção Piper/VoiceStudio em Preferências > Áudio; Piper permanece o padrão, sem fallback automático.
+- OmniVoice explícito nas saídas Local/Econômico/Live; Live aguarda transcrição completa e descarta PCM Gemini ainda faturável.
+- Português local reforçado por rodada; métricas geração/síntese/primeiro áudio e sem confirmação OmniVoice antes do LLM.
+- Nenhum Torch/modelo instalado no ambiente Jarvis; sem aceleração ou síntese OmniVoice real comprovadas nesta revisão.
+- Sem prova de síntese OmniVoice real ou velocidade neste PC. Uso: VOICESTUDIO_OMNIVOICE.md.
+
+Autoevolução controlada:
+- Propostas de habilidades declarativas de texto com testes executados, hash e histórico SQLite.
+- Aprovação humana para ativar e reverter; próxima sessão local usa inventário/versionamento congelados.
+- Sem Python gerado, instalação automática, treinamento de pesos ou autoedição do núcleo.
+- Inspiração conceitual Brahma-Ai-Evo; implementação própria, sem incorporar código restrito.
+- Validação focada: 233 testes33,621s OK(skip1 WinError1314), 149fontesAST/hashestáveis.
+- Sem inferência real/modelos/Gemini/hardware neste incremento. Uso: AUTOEVOLUCAO.md.
+
+Painel residente, palavra local, interface semântica, rotinas, conhecimento e visão adaptativa.
+Memória técnica para tabelas, relações, consultas e regras usadas no SQL Developer.
+SQL apoiado apenas em evidências, abertura de scripts no VS Code e Opera atômico.
+Monitor inteiro por padrão, Ctrl+Alt+V para detalhe com cursor e filtro de ruído no Live.
+Se a janela do programa mostrar 0.5.1, você abriu o 2_INICIAR.bat da pasta antiga.
+
+Incremento local sobre 0.15.2:
+- Memória ativa e arquivos autorizados recuperados por turno no Ollama.
+- Aprendizados pendentes com citação do usuário e revisão humana antes de salvar.
+- Pesquisa web opcional, confirmada por consulta/URL, com fontes e cotas.
+- Contexto 4096, 4 threads LLM, saída 256 tokens por geração e histórico limitado.
+- Cancelamento cooperativo e limites de ferramentas; sem autoedição ou loops diários.
+- Histórico da primeira evolução: 231 testes; memória/interface com modelo real aprovados.
+- Modelo 7B ainda lento neste PC; detalhes e limitações em EVOLUCAO_JARVIS.md.
+
+Incremento integrado sobre 0.15.2:
+- Política congelada, preflight de schema/domínio e aprendizagem revisada nas 3 rotas.
+- Nove tipos de sugestões com evidência literal, proveniência e aprovação atômica.
+- Perfil editável em JSON; não altera permissões nem treina pesos.
+- Central cinematográfica com 150 nós/página, painel e compacto no mesmo runtime.
+- Bancada estática por manifesto; não executa alvos nem quebra autenticação/DRM.
+- Jobs Windows de testes/compilação com cotas e encerramento de árvore, sem shell livre.
+- Assistente de Vincular ao Celular; não oferece API de mensagens/chamadas do iPhone.
+- Jev inspira decisões tipadas; nenhuma API/SDK TypeSafe ou agente Codex/Claude instalado.
+- Validação histórica desse incremento: 388 testes, OK com 1 skip; 64 fontes compiladas em Jobs.
+- Naquela rodada, GUI/modelo atingiu timeout; evolução inconclusiva e cinema/web parciais.
+- Consulte os relatórios e a auditoria; resultados históricos não validam o código atual.
+
+Revisão de memória e frontend, mantendo versão global 0.15.2:
+- Prompts curtos e coerentes com rota, ferramentas e permissões reais; não treina pesos.
+- Contexto da sessão atual desde o primeiro turno e autonomia local isolada do Gemini.
+- Recibos distinguem approved/pending/unchanged, IDs e memória ativa versus histórico.
+- Autoaprovação local segura e auditada; lembretes/rotinas e Gemini seguem revisão.
+- Janela unificada com Memórias ativas, Pendentes e Histórico, editor dos nove tipos.
+- Limpeza Tcl/variáveis Tk na thread dona; fechar/reabrir durante gravação coberto.
+- Métricas contam commits novos, sem logar prompt/evidência no dispatch atual.
+- Consolidação legada suspensa por schema incompatível e falta de atomicidade.
+- Provider compatível restaurado; perfil local autônomo explícito mantém 4096/24h.
+- Manifesto detecta também alteração observada de mesmo tamanho com timestamp idêntico.
+- Validação histórica dessa revisão: 447 testes em 23,890 s, OK (skipped=1 por privilégio de symlink).
+- Sintaxe de 75 fontes e pip check aprovados; hashes mantidos durante o ensaio.
+- Janela: 26 testes, nove layouts; sem erro de finalização ou acesso Tk fora do owner.
+- Sem novo teste de inferência real, Gemini, web pública ou hardware de áudio.
+- Uso: GUIA_MEMORIA.md. Evidências: VALIDACAO_REVISAO_MEMORIA.json e VALIDACAO_MEMORIA_UI.json.
+
+Redesenho desktop Observatório, mantendo versão global 0.15.2:
+- Identidade original: núcleo orbital vetorial, azul-escuro/ciano/âmbar; sem copiar rosto/assets MARK.
+- Central, Painel e Compacto preservam conversa, rascunho e runtime.
+- Configurações unificadas: Conexão, Provedores, Áudio, Sistema e Conhecimento.
+- Formulários roláveis, ações fixas, navegação responsiva e aviso ao descartar alterações.
+- Memória e janelas auxiliares compartilham paleta; permissões/CRUD preservados.
+- Itens Canvas retidos; cadência limitada em repouso, movimento reduzido e ocultação.
+- Sem promessa de FPS/CPU/menor latência de inferência; sem nova dependência gráfica pesada.
+- Validação histórica do redesenho: 475 testes em 43,832 s, OK(skipped=1 symlink Windows); sintaxe84fontes+pipcheck aprovados.
+- Ensaio visual42,153s: 9 modos/escalas +15 formulários reais; regressão640x480/150%Tk.
+- Sem nova inferência/Gemini/web pública/hardware; escalaTk não equivale a DPI nativo.
+- Uso/capturas/limites: DESIGN_DESKTOP.md. Relatórios próprios VALIDACAO_DESIGN_DESKTOP.json e VALIDACAO_DESIGN_TESTES.json.
+
+Voz, conexões e especialistas, mantendo versão global 0.15.2:
+- Piper com segmentação e prefetch limitado a um WAV; fechamento determinístico em erro/cancelamento.
+- Núcleo/indicador visível em repouso e atividade com agenda50ms; oculto/reduzido1000ms, não benchmarkFPS.
+- Pipeline local permite UIA semântica confirmada; sem shell livre/controle universal do computador.
+- Blender/FFmpeg por planos declarativos validados e scripts fixos; dependem de executáveis instalados.
+- scene_plan/video_plan/text_review são papéis do MESMO qwen2.5:7b local, não Codex/Claude ou ranking de agentes.
+- Rascunhos exigem nova confirmação para execução; filas/tempo/recursos limitados e recibos de artefatos.
+- Google OAuth Desktop explícito e opcional; Agenda/Gmail somente leitura, token DPAPI, cada leitura confirmada.
+- Leitura privada bloqueia pesquisa pública/aprendizado/efeitos no restante da sessão; lote misto recusado antes de I/O.
+- Redes sociais sem leitura autenticada; notificação genérica de conclusão e caixa volátil limitada.
+- Suíte594testes82,641sOK(skip1symlinkWindows), sintaxe97fontes+pipcheck+hashesaprovados; ensaio89,792s.
+- Piper real4WAVmono22050PCMnão-silencioso15,526s incluindo12,137s carga, sem reprodução/hardware.
+- Sem OAuth/DPAPI reais, render Blender/FFmpeg, inferência de especialistas ou notificação Windows real nesta rodada.
+- Uso/limites: CAPACIDADES.md. Relatórios VALIDACAO_CAPACIDADES_TESTES.json e VALIDACAO_VOZ_PIPER.json.
+

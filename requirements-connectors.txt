@@ -1,0 +1,3 @@
+# Optional: explicit Google Desktop OAuth setup, not needed for local Jarvis.
+-r requirements.txt
+google-auth-oauthlib>=1.2,<2

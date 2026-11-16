@@ -1,0 +1,1652 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jarvis — Modelo Neural Vivo</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;500;700&display=swap');
+        
+        :root {
+            --bg-deep: #03050a;
+            --bg-card: rgba(8, 12, 24, 0.92);
+            --fg: #e8f0f8;
+            --fg-dim: #7a9cc6;
+            --accent: #00e5ff;
+            --accent-dim: #00e5ff44;
+            --accent-glow: #00e5ff;
+            --gold: #ffd600;
+            --gold-dim: #ffd60044;
+            --danger: #ff3366;
+            --success: #00ff88;
+            --border: #00e5ff22;
+            --border-bright: #00e5ff55;
+        }
+        
+        body { 
+            background: var(--bg-deep); 
+            color: var(--fg); 
+            font-family: 'Space Grotesk', system-ui, sans-serif; 
+            overflow: hidden; 
+            height: 100vh; 
+            line-height: 1.5;
+        }
+        #canvas-container { 
+            width: 100%; 
+            height: 100%; 
+            position: relative; 
+        }
+        
+        /* Scrollbar styling */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--accent-dim); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+        
+        /* Panels */
+        .panel {
+            position: fixed;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 22px;
+            backdrop-filter: blur(24px);
+            box-shadow: 
+                0 0 60px var(--accent-dim),
+                inset 0 1px 0 var(--border-bright),
+                0 8px 32px rgba(0,0,0,0.5);
+            z-index: 100;
+            font-family: 'Space Grotesk', system-ui, sans-serif;
+        }
+        
+        #info-panel {
+            top: 24px;
+            right: 24px;
+            width: 400px;
+            max-height: calc(100vh - 48px);
+            overflow-y: auto;
+            transform: translateX(440px) scale(0.95);
+            opacity: 0;
+            transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s;
+        }
+        #info-panel.visible {
+            transform: translateX(0) scale(1);
+            opacity: 1;
+        }
+        
+        #search-panel {
+            top: 24px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-10px);
+            opacity: 0;
+            pointer-events: none;
+            transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s;
+            width: 520px;
+        }
+        #search-panel.visible {
+            transform: translateX(-50%) translateY(0);
+            opacity: 1;
+            pointer-events: auto;
+        }
+        
+        #chat-panel {
+            bottom: 24px;
+            right: 24px;
+            width: 440px;
+            display: flex;
+            flex-direction: column;
+            max-height: 55vh;
+            transform: translateY(20px);
+            opacity: 0;
+            transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s;
+        }
+        #chat-panel.visible {
+            transform: translateY(0);
+            opacity: 1;
+        }
+        
+        /* Typography */
+        .panel-title {
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--accent);
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            letter-spacing: -0.02em;
+        }
+        .panel-title::before {
+            content: '';
+            width: 8px;
+            height: 8px;
+            background: var(--accent);
+            border-radius: 2px;
+            box-shadow: 0 0 12px var(--accent), 0 0 24px var(--accent);
+            animation: pulse-dot 2s ease-in-out infinite;
+        }
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.6; transform: scale(0.85); }
+        }
+        
+        .badge {
+            font-size: 0.65rem;
+            font-weight: 700;
+            padding: 3px 10px;
+            border-radius: 100px;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            background: var(--accent-dim);
+            color: var(--accent);
+            border: 1px solid var(--border-bright);
+        }
+        
+        .file-path {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            color: var(--fg-dim);
+            margin: 10px 0;
+            word-break: break-all;
+            background: rgba(0,0,0,0.3);
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+        }
+        
+        .excerpt {
+            font-size: 0.85rem;
+            line-height: 1.7;
+            color: var(--fg-dim);
+            margin-top: 16px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border);
+        }
+        
+        .section-header {
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: var(--accent);
+            margin: 20px 0 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .section-header::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(90deg, var(--accent), transparent);
+        }
+        
+        .connection-item {
+            font-size: 0.8rem;
+            color: var(--fg-dim);
+            padding: 8px 12px;
+            cursor: pointer;
+            border-radius: 8px;
+            transition: all 0.2s;
+            background: rgba(0,0,0,0.2);
+            margin: 4px 0;
+            border: 1px solid transparent;
+        }
+        .connection-item:hover { 
+            color: var(--accent); 
+            background: var(--accent-dim);
+            border-color: var(--border-bright);
+            transform: translateX(4px);
+        }
+        
+        .tag-cloud {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.65rem;
+            font-weight: 600;
+            background: var(--accent-dim);
+            border: 1px solid var(--border);
+            color: var(--accent);
+            padding: 4px 10px;
+            border-radius: 6px;
+            transition: all 0.2s;
+        }
+        .tag:hover {
+            background: var(--accent);
+            color: var(--bg-deep);
+            transform: scale(1.05);
+        }
+        .tag::before {
+            content: '#';
+            opacity: 0.5;
+        }
+        
+        /* Search */
+        #search-input {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px 22px;
+            color: var(--fg);
+            font-family: 'Space Grotesk', system-ui, sans-serif;
+            font-size: 1rem;
+            width: 100%;
+            outline: none;
+            transition: all 0.25s;
+        }
+        #search-input:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 30px var(--accent-dim), inset 0 0 0 1px var(--accent);
+        }
+        #search-input::placeholder { color: var(--fg-dim); opacity: 0.7; }
+        
+        #search-results {
+            position: absolute;
+            top: calc(100% + 10px);
+            left: 0;
+            right: 0;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            max-height: 340px;
+            overflow-y: auto;
+            display: none;
+            backdrop-filter: blur(24px);
+            box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+        }
+        #search-results.visible { display: block; animation: slideDown 0.25s ease-out; }
+        @keyframes slideDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+        
+        .search-result-item {
+            padding: 14px 18px;
+            cursor: pointer;
+            border-bottom: 1px solid var(--border);
+            transition: all 0.2s;
+        }
+        .search-result-item:last-child { border-bottom: none; }
+        .search-result-item:hover { background: var(--accent-dim); }
+        .search-result-title { font-weight: 700; color: var(--accent); font-size: 0.95rem; }
+        .search-result-meta { font-size: 0.7rem; color: var(--fg-dim); margin-top: 4px; display: flex; gap: 12px; }
+        .search-result-excerpt { font-size: 0.75rem; color: var(--fg-dim); margin-top: 6px; opacity: 0.8; }
+        
+        /* HUD */
+        #hud {
+            position: fixed;
+            bottom: 24px;
+            left: 24px;
+            z-index: 50;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            pointer-events: none;
+            opacity: 0;
+            transform: translateY(20px);
+            animation: fadeInUp 0.8s ease-out 0.5s forwards;
+        }
+        @keyframes fadeInUp { to { opacity: 1; transform: translateY(0); } }
+        .hud-item {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 18px;
+            font-size: 0.75rem;
+            color: var(--fg-dim);
+            backdrop-filter: blur(20px);
+            pointer-events: auto;
+            transition: all 0.2s;
+        }
+        .hud-item:hover {
+            border-color: var(--accent);
+            color: var(--accent);
+            background: var(--accent-dim);
+        }
+        .hud-item kbd {
+            background: var(--accent-dim);
+            border: 1px solid var(--border-bright);
+            border-radius: 6px;
+            padding: 2px 8px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.7rem;
+            color: var(--accent);
+            margin-right: 10px;
+            font-weight: 600;
+        }
+        
+        /* Chat */
+        #chat-header {
+            background: linear-gradient(90deg, var(--accent-dim), transparent);
+            border-bottom: 1px solid var(--border);
+            padding: 14px 18px;
+            font-weight: 700;
+            color: var(--accent);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        #chat-subtitle { font-size: 0.65rem; color: var(--fg-dim); font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px; }
+        
+        #chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .chat-message {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-width: 85%;
+            animation: messageIn 0.35s ease-out;
+        }
+        @keyframes messageIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .chat-message.user { align-self: flex-end; }
+        .chat-message.assistant { align-self: flex-start; }
+        .chat-bubble {
+            padding: 12px 16px;
+            border-radius: 18px;
+            font-size: 0.88rem;
+            line-height: 1.6;
+        }
+        .chat-message.user .chat-bubble {
+            background: linear-gradient(135deg, var(--accent-dim), var(--accent-glow));
+            border: 1px solid var(--accent-glow);
+            color: var(--bg-deep);
+            border-bottom-right-radius: 6px;
+            box-shadow: 0 4px 24px var(--accent-dim);
+        }
+        .chat-message.assistant .chat-bubble {
+            background: rgba(255,255,255,0.03);
+            border: 1px solid var(--border);
+            color: var(--fg);
+            border-bottom-left-radius: 6px;
+        }
+        .chat-sources {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.65rem;
+            color: var(--fg-dim);
+            margin-top: 6px;
+            padding-left: 4px;
+        }
+        .chat-source-item {
+            cursor: pointer;
+            transition: color 0.2s;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+        .chat-source-item:hover { color: var(--gold); background: var(--gold-dim); }
+        
+        #chat-input-container {
+            border-top: 1px solid var(--border);
+            padding: 14px;
+            display: flex;
+            gap: 10px;
+        }
+        #chat-input {
+            flex: 1;
+            background: rgba(0,0,0,0.4);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px 16px;
+            color: var(--fg);
+            font-family: 'Space Grotesk', system-ui, sans-serif;
+            font-size: 0.9rem;
+            outline: none;
+            transition: all 0.25s;
+        }
+        #chat-input:focus { border-color: var(--accent); box-shadow: 0 0 24px var(--accent-dim); }
+        #chat-send {
+            background: linear-gradient(135deg, var(--accent), #0099cc);
+            border: none;
+            border-radius: 10px;
+            padding: 12px 24px;
+            color: var(--bg-deep);
+            font-family: 'Space Grotesk', system-ui, sans-serif;
+            font-weight: 700;
+            font-size: 0.88rem;
+            cursor: pointer;
+            transition: all 0.15s;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        #chat-send:hover { transform: translateY(-1px); box-shadow: 0 8px 32px var(--accent-dim); }
+        #chat-send:active { transform: scale(0.98); }
+        #chat-send:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+        
+        /* Loading */
+        @keyframes shimmer {
+            0% { background-position: -200% 0; }
+            100% { background-position: 200% 0; }
+        }
+        .loading {
+            background: linear-gradient(90deg, transparent, var(--accent-dim), transparent);
+            background-size: 200% 100%;
+            animation: shimmer 1.5s infinite;
+        }
+        
+        /* Floating particles */
+        .floating-particle {
+            position: fixed;
+            pointer-events: none;
+            border-radius: 50%;
+            opacity: 0;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    
+    <!-- Search Panel -->
+    <div id="search-panel" class="panel">
+        <input type="text" id="search-input" placeholder="Buscar nós por título, grupo, arquivo ou palavra-chave...">
+        <div id="search-results"></div>
+    </div>
+    
+    <!-- HUD -->
+    <div id="hud">
+        <div class="hud-item"><kbd>Mouse</kbd>Orbitar / Arrastar</div>
+        <div class="hud-item"><kbd>Scroll</kbd>Aproximar / Afastar</div>
+        <div class="hud-item"><kbd>Click</kbd>Selecionar nó</div>
+        <div class="hud-item"><kbd>Espaço</kbd>Focar selecionado</div>
+        <div class="hud-item"><kbd>/</kbd>Buscar nós</div>
+    </div>
+    
+    <!-- Info Panel -->
+    <div id="info-panel" class="panel">
+        <div class="panel-title">
+            <span id="panel-titulo"></span>
+            <span id="panel-grupo" class="badge"></span>
+        </div>
+        <div class="file-path" id="panel-arquivo"></div>
+        <div class="excerpt" id="panel-trecho"></div>
+        <div class="section-header">Conexões Neural</div>
+        <div id="panel-conexoes"></div>
+        <div class="section-header">Marcadores</div>
+        <div class="tag-cloud" id="panel-palavras"></div>
+    </div>
+    
+    <!-- Chat Panel -->
+    <div id="chat-panel" class="panel">
+        <div id="chat-header">
+            <span>Chat Neural</span>
+            <span id="chat-subtitle">Top 6 nós relevantes</span>
+        </div>
+        <div id="chat-messages"></div>
+        <div id="chat-input-container">
+            <input type="text" id="chat-input" placeholder="Pergunte sobre sua base de conhecimento...">
+            <button id="chat-send">Enviar</button>
+        </div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.165.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.165.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        // ─── Estado ───
+        let galaxyData = null;
+        let selectedNo = null;
+        let noMeshes = new Map();
+        let connectionLines = [];
+        let labelObjects = new Map();
+        let animationId = null;
+        let isAnimating = true;
+        let cameraTarget = null;
+        let cameraAnimating = false;
+        let chatHistory = [];
+        let timeOffset = Math.random() * 10000;
+        let particleSystem = null;
+        let energyField = null;
+
+        // ─── Three.js Setup ───
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x03050a);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        container.appendChild(renderer.domElement);
+        
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 10000);
+        camera.position.set(0, 60, 420);
+        
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.03;
+        controls.minDistance = 25;
+        controls.maxDistance = 1200;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.08;
+        controls.enablePan = true;
+        
+        // CSS2D para labels
+        const labelRenderer = new CSS2DRenderer();
+        labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        labelRenderer.domElement.style.position = 'absolute';
+        labelRenderer.domElement.style.top = '0';
+        labelRenderer.domElement.style.pointerEvents = 'none';
+        container.appendChild(labelRenderer.domElement);
+        
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        // ─── Shaders ───
+        const nodeVertexShader = `
+            uniform float uTime;
+            uniform float uSelected;
+            uniform vec3 uBaseColor;
+            varying float vPulse;
+            varying vec3 vNormal;
+            varying vec3 vWorldPos;
+            
+            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            float noise(vec2 p) {
+                vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+            }
+            float fbm(vec2 p) {
+                float v = 0.0, a = 0.5; 
+                for(int i=0;i<4;i++){ v += a * noise(p); p *= 2.0; a *= 0.5; } 
+                return v;
+            }
+            
+            void main() {
+                vNormal = normalize(normalMatrix * normal);
+                vec4 worldPos = modelMatrix * vec4(position, 1.0);
+                vWorldPos = worldPos.xyz;
+                
+                // Pulso orgânico baseado em posição + tempo
+                float seed = hash(vec2(worldPos.x * 0.01, worldPos.z * 0.01));
+                float pulse = fbm(vec2(worldPos.x * 0.005 + uTime * 0.15, worldPos.z * 0.005)) * 0.5 + 0.5;
+                pulse = mix(0.92, 1.15, pulse) * mix(0.95, 1.05, sin(uTime * 2.0 + seed * 6.28) * 0.5 + 0.5);
+                pulse *= mix(1.0, 1.35, uSelected);
+                
+                vPulse = pulse;
+                vec3 newPos = position * pulse;
+                gl_Position = projectionMatrix * viewMatrix * vec4(newPos, 1.0);
+                
+                // Point size para labels
+                gl_PointSize = (20.0 * pulse) / gl_Position.w;
+            }
+        `;
+
+        const nodeFragmentShader = `
+            uniform vec3 uBaseColor;
+            uniform float uTime;
+            uniform float uSelected;
+            varying float vPulse;
+            varying vec3 vNormal;
+            varying vec3 vWorldPos;
+            
+            void main() {
+                float fresnel = pow(1.0 - max(dot(vNormal, normalize(vec3(0,0,1))), 0.0), 2.5);
+                float rim = pow(1.0 - max(dot(vNormal, normalize(cameraPosition - vWorldPos)), 0.0), 3.0);
+                
+                vec3 color = uBaseColor;
+                
+                // Core glow
+                float core = smoothstep(0.6, 1.0, vPulse - 0.92);
+                color += vec3(1.0, 1.0, 0.95) * core * 0.6;
+                
+                // Fresnel edge glow
+                color += uBaseColor * fresnel * 0.8 * (0.5 + 0.5 * sin(uTime * 3.0 + vWorldPos.y * 0.01));
+                color += vec3(0.2, 0.8, 1.0) * rim * 0.4 * (0.5 + uSelected * 0.5);
+                
+                // Selection highlight
+                if (uSelected > 0.5) {
+                    color += vec3(1.0, 0.85, 0.2) * 0.5 * sin(uTime * 8.0);
+                    color += uBaseColor * 0.4;
+                }
+                
+                // Atmospheric falloff
+                float dist = length(vWorldPos);
+                float atmo = smoothstep(400.0, 50.0, dist) * 0.3;
+                color += vec3(0.0, 0.3, 0.6) * atmo;
+                
+                float alpha = 0.85 + 0.15 * sin(uTime * 2.0 + vWorldPos.x * 0.005);
+                alpha *= mix(1.0, 0.6, fresnel);
+                
+                gl_FragColor = vec4(color, alpha);
+            }
+        `;
+
+        const connectionVertexShader = `
+            uniform float uTime;
+            attribute float aProgress;
+            varying float vProgress;
+            varying float vPulse;
+            
+            void main() {
+                vProgress = aProgress;
+                float wave = sin(uTime * 4.0 + aProgress * 20.0) * 0.5 + 0.5;
+                vPulse = wave;
+                gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+            }
+        `;
+
+        const connectionFragmentShader = `
+            uniform vec3 uColorA;
+            uniform vec3 uColorB;
+            uniform float uTime;
+            varying float vProgress;
+            varying float vPulse;
+            
+            void main() {
+                float energy = sin(uTime * 6.0 + vProgress * 30.0) * 0.5 + 0.5;
+                energy *= vPulse;
+                
+                vec3 color = mix(uColorA, uColorB, vProgress);
+                color = mix(color, vec3(1.0, 0.95, 0.6), energy * 0.6);
+                
+                float alpha = 0.15 + energy * 0.4;
+                alpha *= smoothstep(0.0, 0.1, vProgress) * smoothstep(1.0, 0.9, vProgress);
+                
+                gl_FragColor = vec4(color, alpha);
+            }
+        `;
+
+        // ─── Partículas de fundo (campo de energia) ───
+        function createEnergyField() {
+            const count = 15000;
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(count * 3);
+            const colors = new Float32Array(count * 3);
+            const sizes = new Float32Array(count);
+            const velocities = new Float32Array(count * 3);
+            const phases = new Float32Array(count);
+            
+            for (let i = 0; i < count; i++) {
+                // Distribuição em disco galáctico com braços espirais
+                const arm = Math.floor(Math.random() * 4);
+                const armAngle = (arm / 4) * Math.PI * 2;
+                const r = 30 + Math.pow(Math.random(), 1.5) * 350;
+                const theta = armAngle + Math.random() * Math.PI * 0.5 + r * 0.008;
+                const phi = (Math.random() - 0.5) * 0.8;
+                
+                positions[i * 3] = r * Math.cos(theta) * Math.cos(phi);
+                positions[i * 3 + 1] = r * Math.sin(phi) * 40;
+                positions[i * 3 + 2] = r * Math.sin(theta) * Math.cos(phi);
+                
+                // Cores por "braço"
+                const hue = (arm / 4 + Math.random() * 0.15) % 1.0;
+                const saturation = 0.6 + Math.random() * 0.4;
+                const lightness = 0.4 + Math.random() * 0.4;
+                const color = new THREE.Color().setHSL(hue, saturation, lightness);
+                colors[i * 3] = color.r;
+                colors[i * 3 + 1] = color.g;
+                colors[i * 3 + 2] = color.b;
+                
+                sizes[i] = Math.random() * 2.5 + 0.5;
+                
+                // Velocidade orbital
+                const orbitalSpeed = (0.00005 + Math.random() * 0.0001) * (arm % 2 === 0 ? 1 : -1);
+                velocities[i * 3] = orbitalSpeed * -positions[i * 3 + 2];
+                velocities[i * 3 + 1] = (Math.random() - 0.5) * 0.0001;
+                velocities[i * 3 + 2] = orbitalSpeed * positions[i * 3];
+                
+                phases[i] = Math.random() * Math.PI * 2;
+            }
+            
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+            geometry.setAttribute('velocity', new THREE.BufferAttribute(velocities, 3));
+            geometry.setAttribute('phase', new THREE.BufferAttribute(phases, 1));
+            
+            const material = new THREE.PointsMaterial({
+                size: 2.5,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.5,
+                sizeAttenuation: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+            
+            const particles = new THREE.Points(geometry, material);
+            particles.userData = { basePositions: positions.slice() };
+            return particles;
+        }
+
+        // ─── Nebulosa volumétrica ───
+        function createNebula() {
+            const geometry = new THREE.IcosahedronGeometry(220, 8);
+            const positions = geometry.attributes.position.array;
+            const colors = new Float32Array(positions.length);
+            
+            for (let i = 0; i < positions.length; i += 3) {
+                const r = Math.sqrt(positions[i]**2 + positions[i+1]**2 + positions[i+2]**2);
+                const intensity = 1.0 - r / 220;
+                const hue = 0.55 + Math.sin(positions[i] * 0.02) * 0.05;
+                const color = new THREE.Color().setHSL(hue, 0.8, 0.3 + intensity * 0.3);
+                colors[i] = color.r * intensity * 0.4;
+                colors[i+1] = color.g * intensity * 0.4;
+                colors[i+2] = color.b * intensity * 0.4;
+            }
+            
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            
+            const material = new THREE.MeshBasicMaterial({
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.12,
+                side: THREE.BackSide,
+                depthWrite: false
+            });
+            
+            return new THREE.Mesh(geometry, material);
+        }
+
+        // ─── Luzes ───
+        function setupLights() {
+            const ambient = new THREE.AmbientLight(0x203050, 0.4);
+            scene.add(ambient);
+            
+            // Luz principal pulsante
+            const mainLight = new THREE.PointLight(0x00e5ff, 0.6, 800, 2);
+            mainLight.position.set(0, 100, 0);
+            mainLight.userData = { baseIntensity: 0.6 };
+            scene.add(mainLight);
+            
+            // Luzes de acento
+            const accentColors = [0x00e5ff, 0x7c4dff, 0x00ff88, 0xffd600];
+            accentColors.forEach((c, i) => {
+                const light = new THREE.PointLight(c, 0.3, 400, 2);
+                const angle = (i / accentColors.length) * Math.PI * 2;
+                light.position.set(Math.cos(angle) * 300, 50, Math.sin(angle) * 300);
+                light.userData = { angle, radius: 300, speed: 0.00008 };
+                scene.add(light);
+            });
+            
+            return { mainLight, accentLights: [] };
+        }
+
+        // ─── Carrega dados ───
+        async function carregarGalaxia() {
+            try {
+                if (window.pywebview && window.pywebview.api) {
+                    const data = await window.pywebview.api.get_galaxy_data();
+                    galaxyData = data;
+                    construirGalaxia(data);
+                } else {
+                    console.warn('pywebview não disponível, usando dados mock');
+                    galaxyData = gerarDadosMock();
+                    construirGalaxia(galaxyData);
+                }
+                
+                // Mostra painéis
+                document.getElementById('info-panel').classList.add('visible');
+                document.getElementById('search-panel').classList.add('visible');
+                document.getElementById('chat-panel').classList.add('visible');
+            } catch (e) {
+                console.error('Erro ao carregar galáxia:', e);
+                galaxyData = gerarDadosMock();
+                construirGalaxia(galaxyData);
+            }
+        }
+
+        function gerarDadosMock() {
+            const grupos = ['projeto', 'sql', 'python', 'docs', 'ideia', 'config', 'referencia', 'aprendizado'];
+            const cores = { 
+                projeto: '#00e5ff', sql: '#7c4dff', python: '#00ff88', 
+                docs: '#ff6d00', ideia: '#00bfa5', config: '#ffd600', 
+                referencia: '#ff3366', aprendizado: '#aa66ff', padrao: '#80d8ff' 
+            };
+            const nodulos = [];
+            for (let i = 0; i < 80; i++) {
+                const grupo = grupos[Math.floor(Math.random() * grupos.length)];
+                nodulos.push({
+                    id: i,
+                    titulo: `Nó ${i}: ${['Núcleo Neural', 'Schema Usuários', 'Deploy Script', 'API Docs', 'Ideia MVP', 'Config Produção', 'Ref. Arquitetura', 'Aprendizado Contínuo'][i % 8]}`,
+                    grupo,
+                    arquivo: `${grupo}/no_${i}.md`,
+                    x: (Math.random() - 0.5) * 500,
+                    y: (Math.random() - 0.5) * 150,
+                    z: (Math.random() - 0.5) * 500,
+                    conexoes: [],
+                    palavras_chave: ['neural', 'memória', 'consulta', 'otimização', 'padrão', 'fluxo'].slice(0, Math.floor(Math.random() * 4) + 2),
+                    trecho: 'Trecho representativo do conteúdo deste nó na base de conhecimento...'
+                });
+            }
+            nodulos.forEach(n => {
+                const numConexoes = Math.floor(Math.random() * 6) + 2;
+                for (let j = 0; j < numConexoes; j++) {
+                    const outro = nodulos[Math.floor(Math.random() * nodulos.length)];
+                    if (outro.id !== n.id && !n.conexoes.includes(outro.id)) n.conexoes.push(outro.id);
+                }
+            });
+            return { nodulos, grupos: cores };
+        }
+
+        // ─── Construção da Galáxia ───
+        function construirGalaxia(data) {
+            // Limpa
+            [...noMeshes.values()].forEach(m => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
+            noMeshes.clear();
+            connectionLines.forEach(l => { scene.remove(l); l.geometry.dispose(); l.material.dispose(); });
+            connectionLines = [];
+            labelObjects.forEach(o => scene.remove(o));
+            labelObjects.clear();
+            if (particleSystem) { scene.remove(particleSystem); particleSystem.geometry.dispose(); particleSystem.material.dispose(); }
+            if (energyField) { scene.remove(energyField); energyField.geometry.dispose(); energyField.material.dispose(); }
+            
+            const grupoCores = data.grupos;
+            
+            // Posiciona em espiral galáctica viva
+            data.nodulos.forEach((nodulo, idx) => {
+                const corHex = grupoCores[nodulo.grupo] || grupoCores.padrao;
+                const cor = new THREE.Color(corHex);
+                
+                // Espiral de Arquimedes com ruído orgânico
+                const grupoIdx = grupos.indexOf(nodulo.grupo);
+                const grupoOffset = (grupoIdx / Math.max(1, grupos.length)) * Math.PI * 2;
+                const progresso = idx / Math.max(1, data.nodulos.length - 1);
+                const theta = grupoOffset + progresso * Math.PI * 6 + Math.sin(progresso * Math.PI * 4) * 0.5;
+                const raio = 40 + progresso * 280 + Math.sin(progresso * Math.PI * 8) * 30;
+                
+                nodulo.x = Math.cos(theta) * raio + (Math.random() - 0.5) * 20;
+                nodulo.z = Math.sin(theta) * raio + (Math.random() - 0.5) * 20;
+                nodulo.y = (Math.random() - 0.5) * 60 + Math.sin(progresso * Math.PI * 12) * 15;
+            });
+            
+            const grupos = [...new Set(data.nodulos.map(n => n.grupo))];
+            
+            // Cria nós com shader customizado
+            const nodeMaterial = new THREE.ShaderMaterial({
+                vertexShader: nodeVertexShader,
+                fragmentShader: nodeFragmentShader,
+                uniforms: {
+                    uTime: { value: 0 },
+                    uSelected: { value: 0 },
+                    uBaseColor: { value: new THREE.Color() }
+                },
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+            
+            data.nodulos.forEach(nodulo => {
+                const corHex = grupoCores[nodulo.grupo] || grupoCores.padrao;
+                const cor = new THREE.Color(corHex);
+                const tamanho = 2.5 + Math.min(nodulo.conexoes.length * 0.25, 5);
+                
+                // Geometria icosfera para visual mais orgânico
+                const geometry = new THREE.IcosahedronGeometry(tamanho, 2);
+                
+                const material = nodeMaterial.clone();
+                material.uniforms.uBaseColor.value = cor;
+                
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.position.set(nodulo.x, nodulo.y, nodulo.z);
+                mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+                mesh.userData = { noduloId: nodulo.id, noduloData: nodulo, baseScale: 1 };
+                scene.add(mesh);
+                noMeshes.set(nodulo.id, mesh);
+                
+                // Aura/glow externo
+                const glowGeometry = new THREE.IcosahedronGeometry(tamanho * 2.2, 1);
+                const glowMaterial = new THREE.MeshBasicMaterial({
+                    color: cor,
+                    transparent: true,
+                    opacity: 0.06,
+                    side: THREE.BackSide,
+                    depthWrite: false,
+                    blending: THREE.AdditiveBlending
+                });
+                const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+                glow.position.copy(mesh.position);
+                glow.rotation.copy(mesh.rotation);
+                scene.add(glow);
+                mesh.userData.glow = glow;
+                
+                // Partículas orbitais ao redor do nó
+                createOrbitalParticles(mesh, cor, tamanho);
+                
+                // Label
+                const labelDiv = document.createElement('div');
+                labelDiv.className = 'node-label';
+                labelDiv.style.cssText = `
+                    color: ${corHex};
+                    font-family: 'Space Grotesk', sans-serif;
+                    font-size: 11px;
+                    font-weight: 600;
+                    text-shadow: 0 0 12px ${corHex}, 0 0 24px ${corHex};
+                    white-space: nowrap;
+                    pointer-events: none;
+                    opacity: 0;
+                    transform: translateY(8px);
+                    transition: opacity 0.3s, transform 0.3s;
+                `;
+                labelDiv.textContent = nodulo.titulo.length > 28 ? nodulo.titulo.slice(0, 28) + '…' : nodulo.titulo;
+                
+                const label = new CSS2DObject(labelDiv);
+                label.position.set(nodulo.x, nodulo.y + tamanho + 8, nodulo.z);
+                scene.add(label);
+                labelObjects.set(nodulo.id, label);
+            });
+            
+            // Conexões como linhas animadas
+            createConnectionLines(data);
+            
+            console.log(`🌌 Modelo Neural Vivo: ${data.nodulos.length} nós, ${connectionLines.length} sinapses`);
+        }
+
+        function createOrbitalParticles(mesh, color, radius) {
+            const count = 8 + Math.floor(Math.random() * 8);
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(count * 3);
+            const phases = new Float32Array(count);
+            const distances = new Float32Array(count);
+            const speeds = new Float32Array(count);
+            
+            for (let i = 0; i < count; i++) {
+                positions[i * 3] = 0;
+                positions[i * 3 + 1] = 0;
+                positions[i * 3 + 2] = 0;
+                phases[i] = Math.random() * Math.PI * 2;
+                distances[i] = radius * (1.5 + Math.random() * 1.5);
+                speeds[i] = 0.0005 + Math.random() * 0.0015;
+            }
+            
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('phase', new THREE.BufferAttribute(phases, 1));
+            geometry.setAttribute('distance', new THREE.BufferAttribute(distances, 1));
+            geometry.setAttribute('speed', new THREE.BufferAttribute(speeds, 1));
+            
+            const material = new THREE.PointsMaterial({
+                color: color,
+                size: 1.2,
+                transparent: true,
+                opacity: 0.4,
+                sizeAttenuation: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+            
+            const particles = new THREE.Points(geometry, material);
+            mesh.add(particles);
+            mesh.userData.orbitals = particles;
+        }
+
+        function createConnectionLines(data) {
+            const lineGeometry = new THREE.BufferGeometry();
+            const positions = [];
+            const colors = [];
+            const progresses = [];
+            
+            data.nodulos.forEach(nodulo => {
+                nodulo.conexoes.forEach(conexaoId => {
+                    if (conexaoId > nodulo.id) {
+                        const n1 = noMeshes.get(nodulo.id);
+                        const n2 = noMeshes.get(conexaoId);
+                        if (n1 && n2) {
+                            const p1 = n1.position.clone();
+                            const p2 = n2.position.clone();
+                            const mid = p1.clone().lerp(p2, 0.5);
+                            mid.y += 10 + Math.random() * 20; // Arco suave
+                            
+                            // Curva de Bézier quadrática
+                            const curve = new THREE.QuadraticBezierCurve3(p1, mid, p2);
+                            const points = curve.getPoints(24);
+                            
+                            points.forEach((pt, pi) => {
+                                positions.push(pt.x, pt.y, pt.z);
+                                const progress = pi / (points.length - 1);
+                                progresses.push(progress);
+                                
+                                const corA = new THREE.Color(grupoCores[nodulo.grupo] || grupoCores.padrao);
+                                const n2Data = data.nodulos.find(n => n.id === conexaoId);
+                                const corB = new THREE.Color(grupoCores[n2Data?.grupo] || grupoCores.padrao);
+                                const color = new THREE.Color().lerpColors(corA, corB, progress);
+                                colors.push(color.r, color.g, color.b);
+                            });
+                        }
+                    }
+                });
+            });
+            
+            lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            lineGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            lineGeometry.setAttribute('aProgress', new THREE.Float32BufferAttribute(progresses, 1));
+            
+            const lineMaterial = new THREE.ShaderMaterial({
+                vertexShader: connectionVertexShader,
+                fragmentShader: connectionFragmentShader,
+                uniforms: {
+                    uTime: { value: 0 },
+                    uColorA: { value: new THREE.Color(0x00e5ff) },
+                    uColorB: { value: new THREE.Color(0x7c4dff) }
+                },
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+                vertexColors: true
+            });
+            
+            const line = new THREE.Line(lineGeometry, lineMaterial);
+            scene.add(line);
+            connectionLines.push(line);
+        }
+
+        // ─── Animação Principal ───
+        function animate() {
+            animationId = requestAnimationFrame(animate);
+            const t = Date.now() * 0.001;
+            timeOffset = t;
+            
+            // Uniforms globais
+            noMeshes.forEach(mesh => {
+                if (mesh.material.uniforms) {
+                    mesh.material.uniforms.uTime.value = t;
+                }
+            });
+            connectionLines.forEach(line => {
+                if (line.material.uniforms) {
+                    line.material.uniforms.uTime.value = t;
+                }
+            });
+            
+            if (isAnimating) {
+                // Órbita viva dos nós
+                noMeshes.forEach((mesh, id) => {
+                    const nodulo = galaxyData?.nodulos?.find(n => n.id === id);
+                    if (!nodulo) return;
+                    
+                    const baseRadius = Math.sqrt(nodulo.x * nodulo.x + nodulo.z * nodulo.z);
+                    const baseAngle = Math.atan2(nodulo.z, nodulo.x);
+                    const orbitSpeed = 0.000015 * (1 + (nodulo.grupo?.length || 5) * 0.08);
+                    const angle = baseAngle + t * orbitSpeed;
+                    
+                    // Órbita + oscilação vertical
+                    mesh.position.x = Math.cos(angle) * baseRadius;
+                    mesh.position.z = Math.sin(angle) * baseRadius;
+                    mesh.position.y = nodulo.y + Math.sin(t * 0.5 + id * 0.7) * 3;
+                    
+                    // Rotação própria
+                    mesh.rotation.y += 0.0003;
+                    mesh.rotation.x += 0.0002;
+                    
+                    // Atualiza glow
+                    if (mesh.userData.glow) {
+                        mesh.userData.glow.position.copy(mesh.position);
+                        mesh.userData.glow.rotation.copy(mesh.rotation);
+                        mesh.userData.glow.scale.setScalar(1 + Math.sin(t * 2 + id) * 0.08);
+                    }
+                    
+                    // Partículas orbitais
+                    if (mesh.userData.orbitals) {
+                        const positions = mesh.userData.orbitals.geometry.attributes.position.array;
+                        const phases = mesh.userData.orbitals.geometry.attributes.phase.array;
+                        const distances = mesh.userData.orbitals.geometry.attributes.distance.array;
+                        const speeds = mesh.userData.orbitals.geometry.attributes.speed.array;
+                        
+                        for (let i = 0; i < phases.length; i++) {
+                            phases[i] += speeds[i];
+                            const r = distances[i];
+                            positions[i * 3] = Math.cos(phases[i]) * r;
+                            positions[i * 3 + 2] = Math.sin(phases[i]) * r;
+                            positions[i * 3 + 1] = Math.sin(phases[i] * 2) * r * 0.3;
+                        }
+                        mesh.userData.orbitals.geometry.attributes.position.needsUpdate = true;
+                    }
+                    
+                    // Label
+                    const label = labelObjects.get(id);
+                    if (label) {
+                        label.position.x = mesh.position.x;
+                        label.position.y = mesh.position.y + 6 + mesh.geometry.parameters.radius;
+                        label.position.z = mesh.position.z;
+                    }
+                });
+                
+                // Campo de energia
+                if (energyField) {
+                    const positions = energyField.geometry.attributes.position.array;
+                    const velocities = energyField.geometry.attributes.velocity.array;
+                    const phases = energyField.geometry.attributes.phase.array;
+                    
+                    for (let i = 0; i < positions.length / 3; i++) {
+                        positions[i * 3] += velocities[i * 3];
+                        positions[i * 3 + 1] += velocities[i * 3 + 1];
+                        positions[i * 3 + 2] += velocities[i * 3 + 2];
+                        phases[i] += 0.001;
+                        
+                        // Mantém na galáxia
+                        const r = Math.sqrt(positions[i * 3]**2 + positions[i * 3 + 2]**2);
+                        if (r > 500) {
+                            const angle = Math.atan2(positions[i * 3 + 2], positions[i * 3]);
+                            positions[i * 3] = Math.cos(angle) * 50;
+                            positions[i * 3 + 2] = Math.sin(angle) * 50;
+                        }
+                        if (Math.abs(positions[i * 3 + 1]) > 100) {
+                            positions[i * 3 + 1] *= -0.5;
+                        }
+                    }
+                    energyField.geometry.attributes.position.needsUpdate = true;
+                    energyField.rotation.y += 0.00002;
+                }
+                
+                // Partículas de fundo
+                if (particleSystem) {
+                    particleSystem.rotation.y += 0.000015;
+                    particleSystem.rotation.x += 0.000005;
+                }
+                
+                // Nebulosa respira
+                if (nebula) {
+                    nebula.scale.setScalar(1 + Math.sin(t * 0.3) * 0.03);
+                    nebula.rotation.y += 0.00001;
+                }
+            }
+            
+            // Animação da câmera
+            if (cameraAnimating && cameraTarget) {
+                const dist = camera.position.distanceTo(cameraTarget);
+                if (dist > 4) {
+                    camera.position.lerp(cameraTarget, 0.04);
+                    controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.03);
+                } else {
+                    cameraAnimating = false;
+                    controls.autoRotate = false;
+                }
+            }
+            
+            // Luzes dinâmicas
+            scene.children.forEach(obj => {
+                if (obj.isPointLight && obj.userData.baseIntensity) {
+                    obj.intensity = obj.userData.baseIntensity * (0.8 + Math.sin(t * 1.5) * 0.2);
+                }
+                if (obj.isPointLight && obj.userData.angle !== undefined) {
+                    obj.userData.angle += obj.userData.speed;
+                    obj.position.x = Math.cos(obj.userData.angle) * obj.userData.radius;
+                    obj.position.z = Math.sin(obj.userData.angle) * obj.userData.radius;
+                }
+            });
+            
+            controls.update();
+            renderer.render(scene, camera);
+            labelRenderer.render(scene, camera);
+        }
+
+        // ─── Interação ───
+        function onMouseMove(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        }
+
+        function onClick(event) {
+            raycaster.setFromCamera(mouse, camera);
+            const meshes = Array.from(noMeshes.values());
+            const intersects = raycaster.intersectObjects(meshes);
+            
+            if (intersects.length > 0) {
+                const mesh = intersects[0].object;
+                const noId = mesh.userData.noduloId;
+                selecionarNo(noId);
+            }
+        }
+
+        function selecionarNo(id) {
+            if (selectedNo === id) return;
+            
+            selectedNo = id;
+            const no = galaxyData.nodulos.find(n => n.id === id);
+            if (!no) return;
+            
+            // Feedback visual
+            noMeshes.forEach((mesh, meshId) => {
+                const isSelected = meshId === id;
+                const isConnected = no.conexoes.includes(meshId);
+                
+                if (mesh.material.uniforms) {
+                    mesh.material.uniforms.uSelected.value = isSelected ? 1 : (isConnected ? 0.3 : 0);
+                }
+                
+                const targetScale = isSelected ? 1.6 : (isConnected ? 1.25 : 1);
+                mesh.userData.targetScale = targetScale;
+                
+                if (mesh.userData.glow) {
+                    mesh.userData.glow.material.opacity = isSelected ? 0.35 : (isConnected ? 0.18 : 0.06);
+                    mesh.userData.glow.scale.setScalar(targetScale);
+                }
+                
+                const label = labelObjects.get(meshId);
+                if (label) {
+                    label.element.style.opacity = isSelected || isConnected ? '1' : '0';
+                    label.element.style.transform = isSelected || isConnected ? 'translateY(0)' : 'translateY(8px)';
+                }
+                
+                // Anima escala suavemente
+                if (!mesh.userData.scaleLerp) {
+                    mesh.userData.scaleLerp = mesh.scale.clone();
+                }
+            });
+            
+            // Destaca conexões
+            highlightConexoes(id);
+            
+            // Voa câmera
+            voarParaNo(id);
+            
+            // Abre painel
+            abrirPainel(no);
+            
+            // Cria partículas de ativação
+            createActivationBurst(id);
+        }
+
+        function createActivationBurst(id) {
+            const mesh = noMeshes.get(id);
+            if (!mesh) return;
+            
+            const geometry = new THREE.BufferGeometry();
+            const count = 60;
+            const positions = new Float32Array(count * 3);
+            const velocities = new Float32Array(count * 3);
+            const lifes = new Float32Array(count);
+            const colors = new Float32Array(count * 3);
+            
+            const color = new THREE.Color(mesh.material.uniforms.uBaseColor.value);
+            
+            for (let i = 0; i < count; i++) {
+                positions[i * 3] = mesh.position.x;
+                positions[i * 3 + 1] = mesh.position.y;
+                positions[i * 3 + 2] = mesh.position.z;
+                
+                const dir = new THREE.Vector3(
+                    (Math.random() - 0.5) * 2,
+                    (Math.random() - 0.5) * 2,
+                    (Math.random() - 0.5) * 2
+                ).normalize().multiplyScalar(2 + Math.random() * 4);
+                
+                velocities[i * 3] = dir.x;
+                velocities[i * 3 + 1] = dir.y;
+                velocities[i * 3 + 2] = dir.z;
+                lifes[i] = 1.0;
+                colors[i * 3] = color.r;
+                colors[i * 3 + 1] = color.g;
+                colors[i * 3 + 2] = color.b;
+            }
+            
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('velocity', new THREE.BufferAttribute(velocities, 3));
+            geometry.setAttribute('life', new THREE.BufferAttribute(lifes, 1));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            
+            const material = new THREE.PointsMaterial({
+                size: 3,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.8,
+                sizeAttenuation: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+            
+            const burst = new THREE.Points(geometry, material);
+            burst.userData = { startTime: Date.now() };
+            scene.add(burst);
+            
+            // Anima e remove
+            function animateBurst() {
+                const elapsed = (Date.now() - burst.userData.startTime) * 0.001;
+                if (elapsed > 1.5) {
+                    scene.remove(burst);
+                    geometry.dispose();
+                    material.dispose();
+                    return;
+                }
+                
+                const positions = burst.geometry.attributes.position.array;
+                const velocities = burst.geometry.attributes.velocity.array;
+                const lifes = burst.geometry.attributes.life.array;
+                
+                for (let i = 0; i < count; i++) {
+                    positions[i * 3] += velocities[i * 3] * (1 - elapsed);
+                    positions[i * 3 + 1] += velocities[i * 3 + 1] * (1 - elapsed) - 0.5;
+                    positions[i * 3 + 2] += velocities[i * 3 + 2] * (1 - elapsed);
+                    lifes[i] = Math.max(0, 1 - elapsed / 1.5);
+                }
+                burst.geometry.attributes.position.needsUpdate = true;
+                burst.geometry.attributes.life.needsUpdate = true;
+                material.opacity = 0.8 * (1 - elapsed / 1.5);
+                material.size = 3 * (1 - elapsed / 1.5) + 1;
+                
+                requestAnimationFrame(animateBurst);
+            }
+            animateBurst();
+        }
+
+        function highlightConexoes(id) {
+            const no = galaxyData.nodulos.find(n => n.id === id);
+            if (!no) return;
+            
+            connectionLines.forEach(line => {
+                line.material.opacity = 0.08;
+            });
+            
+            no.conexoes.forEach(conexaoId => {
+                const n1 = noMeshes.get(id);
+                const n2 = noMeshes.get(conexaoId);
+                if (n1 && n2) {
+                    // Ilumina linha correspondente
+                    connectionLines.forEach(line => {
+                        const pos = line.geometry.attributes.position.array;
+                        const p1 = new THREE.Vector3(pos[0], pos[1], pos[2]);
+                        const p2 = new THREE.Vector3(pos[pos.length-3], pos[pos.length-2], pos[pos.length-1]);
+                        if ((p1.distanceTo(n1.position) < 10 && p2.distanceTo(n2.position) < 10) ||
+                            (p1.distanceTo(n2.position) < 10 && p2.distanceTo(n1.position) < 10)) {
+                            line.material.opacity = 0.9;
+                        }
+                    });
+                    
+                    // Brilha nó conectado
+                    const mesh = noMeshes.get(conexaoId);
+                    if (mesh && mesh.material.uniforms) {
+                        mesh.material.uniforms.uSelected.value = Math.max(mesh.material.uniforms.uSelected.value, 0.4);
+                    }
+                }
+            });
+        }
+
+        function voarParaNo(id) {
+            const mesh = noMeshes.get(id);
+            if (!mesh) return;
+            
+            const pos = mesh.position.clone();
+            const dir = new THREE.Vector3().subVectors(camera.position, pos).normalize();
+            const targetPos = pos.clone().add(dir.multiplyScalar(90));
+            targetPos.y = Math.max(targetPos.y, pos.y + 40);
+            
+            cameraTarget = targetPos;
+            cameraAnimating = true;
+            controls.autoRotate = false;
+        }
+
+        function abrirPainel(no) {
+            document.getElementById('panel-titulo').textContent = no.titulo;
+            const grupoEl = document.getElementById('panel-grupo');
+            grupoEl.textContent = no.grupo.toUpperCase();
+            grupoEl.style.background = `${galaxyData.grupos[no.grupo] || galaxyData.grupos.padrao}33`;
+            grupoEl.style.color = galaxyData.grupos[no.grupo] || galaxyData.grupos.padrao;
+            grupoEl.style.borderColor = galaxyData.grupos[no.grupo] || galaxyData.grupos.padrao;
+            
+            document.getElementById('panel-arquivo').textContent = no.arquivo;
+            document.getElementById('panel-trecho').textContent = no.trecho;
+            
+            const conexoesDiv = document.getElementById('panel-conexoes');
+            conexoesDiv.innerHTML = '';
+            no.conexoes.slice(0, 12).forEach(cid => {
+                const cn = galaxyData.nodulos.find(n => n.id === cid);
+                if (cn) {
+                    const item = document.createElement('div');
+                    item.className = 'connection-item';
+                    item.innerHTML = `<span style="color:${galaxyData.grupos[cn.grupo] || galaxyData.grupos.padrao}">●</span> ${cn.titulo}`;
+                    item.onclick = () => selecionarNo(cid);
+                    conexoesDiv.appendChild(item);
+                }
+            });
+            if (no.conexoes.length > 12) {
+                const more = document.createElement('div');
+                more.className = 'connection-item';
+                more.style.color = 'var(--fg-dim)';
+                more.textContent = `… e mais ${no.conexoes.length - 12} conexões`;
+                conexoesDiv.appendChild(more);
+            }
+            
+            const palavrasDiv = document.getElementById('panel-palavras');
+            palavrasDiv.innerHTML = '';
+            no.palavras_chave.slice(0, 18).forEach(p => {
+                const tag = document.createElement('span');
+                tag.className = 'tag';
+                tag.textContent = p;
+                palavrasDiv.appendChild(tag);
+            });
+            
+            document.getElementById('info-panel').classList.add('visible');
+        }
+
+        // ─── Busca ───
+        const searchInput = document.getElementById('search-input');
+        const searchResults = document.getElementById('search-results');
+        const searchPanel = document.getElementById('search-panel');
+        
+        document.addEventListener('keydown', (e) => {
+            if (e.key === '/' && document.activeElement !== searchInput && document.activeElement !== document.getElementById('chat-input')) {
+                e.preventDefault();
+                searchInput.focus();
+                searchPanel.classList.add('visible');
+            }
+            if (e.key === 'Escape') {
+                searchResults.classList.remove('visible');
+                searchPanel.classList.remove('visible');
+                searchInput.blur();
+                document.getElementById('chat-input').blur();
+            }
+            if (e.code === 'Space' && selectedNo !== null) {
+                e.preventDefault();
+                voarParaNo(selectedNo);
+            }
+        });
+        
+        searchInput.addEventListener('input', (e) => {
+            const query = e.target.value.toLowerCase().trim();
+            if (query.length < 2) {
+                searchResults.classList.remove('visible');
+                return;
+            }
+            searchPanel.classList.add('visible');
+            
+            const results = galaxyData.nodulos.filter(n => 
+                n.titulo.toLowerCase().includes(query) ||
+                n.grupo.toLowerCase().includes(query) ||
+                n.arquivo.toLowerCase().includes(query) ||
+                n.palavras_chave.some(p => p.toLowerCase().includes(query))
+            ).slice(0, 12);
+            
+            searchResults.innerHTML = results.map(n => `
+                <div class="search-result-item" data-id="${n.id}">
+                    <div class="search-result-title">${n.titulo}</div>
+                    <div class="search-result-meta">
+                        <span style="color:${galaxyData.grupos[n.grupo] || galaxyData.grupos.padrao}">■ ${n.grupo}</span>
+                        <span>${n.arquivo}</span>
+                    </div>
+                    <div class="search-result-excerpt">${n.trecho.slice(0, 120)}…</div>
+                </div>
+            `).join('');
+            
+            searchResults.classList.add('visible');
+        });
+        
+        searchResults.addEventListener('click', (e) => {
+            const item = e.target.closest('.search-result-item');
+            if (item) {
+                const id = parseInt(item.dataset.id);
+                selecionarNo(id);
+                searchInput.value = '';
+                searchResults.classList.remove('visible');
+                searchPanel.classList.remove('visible');
+            }
+        });
+        
+        document.addEventListener('click', (e) => {
+            if (!searchInput.contains(e.target) && !searchResults.contains(e.target) && !searchPanel.contains(e.target)) {
+                searchResults.classList.remove('visible');
+                searchPanel.classList.remove('visible');
+            }
+        });
+
+        // ─── Chat ───
+        const chatInput = document.getElementById('chat-input');
+        const chatSend = document.getElementById('chat-send');
+        const chatMessages = document.getElementById('chat-messages');
+        
+        async function enviarChat() {
+            const pergunta = chatInput.value.trim();
+            if (!pergunta) return;
+            
+            chatInput.value = '';
+            chatSend.disabled = true;
+            chatSend.textContent = 'Processando…';
+            
+            adicionarMensagemChat('user', pergunta);
+            
+            try {
+                const resposta = await window.pywebview.api.chat_pergunta(pergunta, chatHistory);
+                
+                adicionarMensagemChat('assistant', resposta.resposta, resposta.modulos);
+                
+                chatHistory.push({ role: 'user', content: pergunta });
+                chatHistory.push({ role: 'assistant', content: resposta.resposta });
+                if (chatHistory.length > 10) chatHistory = chatHistory.slice(-10);
+                
+                // Destaca nós citados
+                if (resposta.modulos && resposta.modulos.length > 0) {
+                    resposta.modulos.forEach(m => {
+                        const mesh = noMeshes.get(m.id);
+                        if (mesh) {
+                            const originalColor = mesh.material.uniforms.uBaseColor.value.clone();
+                            mesh.material.uniforms.uBaseColor.value.setHex(0xffd600);
+                            setTimeout(() => {
+                                mesh.material.uniforms.uBaseColor.value.copy(originalColor);
+                            }, 4000);
+                        }
+                    });
+                }
+            } catch (err) {
+                console.error('Erro no chat:', err);
+                adicionarMensagemChat('assistant', 'Erro na conexão neural. Verifique o servidor.');
+            } finally {
+                chatSend.disabled = false;
+                chatSend.textContent = 'Enviar';
+            }
+        }
+        
+        function adicionarMensagemChat(role, content, modulos = null) {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = `chat-message ${role}`;
+            
+            const bubble = document.createElement('div');
+            bubble.className = 'chat-bubble';
+            bubble.textContent = content;
+            msgDiv.appendChild(bubble);
+            
+            if (modulos && modulos.length > 0) {
+                const sourcesDiv = document.createElement('div');
+                sourcesDiv.className = 'chat-sources';
+                sourcesDiv.innerHTML = '<strong>Nós consultados:</strong> ' + modulos.map(m => 
+                    `<span class="chat-source-item" data-id="${m.id}">[${m.id}] ${m.titulo}</span>`
+                ).join(' · ');
+                msgDiv.appendChild(sourcesDiv);
+                
+                sourcesDiv.querySelectorAll('.chat-source-item').forEach(el => {
+                    el.onclick = () => {
+                        const id = parseInt(el.dataset.id);
+                        selecionarNo(id);
+                    };
+                });
+            }
+            
+            chatMessages.appendChild(msgDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+        
+        chatSend.addEventListener('click', enviarChat);
+        chatInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                enviarChat();
+            }
+        });
+
+        // ─── Resize ───
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ─── Inicialização ───
+        let particleSystem, nebula, energyField;
+        const grupos = ['projeto', 'sql', 'python', 'docs', 'ideia', 'config', 'referencia', 'aprendizado'];
+        const grupoCores = { 
+            projeto: '#00e5ff', sql: '#7c4dff', python: '#00ff88', 
+            docs: '#ff6d00', ideia: '#00bfa5', config: '#ffd600', 
+            referencia: '#ff3366', aprendizado: '#aa66ff', padrao: '#80d8ff' 
+        };
+
+        async function init() {
+            // Luzes
+            const lights = setupLights();
+            scene.add(lights.mainLight);
+            lights.accentLights.forEach(l => scene.add(l));
+            
+            // Campo de energia
+            energyField = createEnergyField();
+            scene.add(energyField);
+            
+            // Nebulosa
+            nebula = createNebula();
+            scene.add(nebula);
+            
+            // Estrelas
+            particleSystem = new THREE.Points(
+                (() => {
+                    const geo = new THREE.BufferGeometry();
+                    const count = 8000;
+                    const pos = new Float32Array(count * 3);
+                    const col = new Float32Array(count * 3);
+                    const siz = new Float32Array(count);
+                    for (let i = 0; i < count; i++) {
+                        const r = 500 + Math.random() * 800;
+                        const t = Math.random() * Math.PI * 2;
+                        const p = Math.acos(2 * Math.random() - 1);
+                        pos[i*3] = r * Math.sin(p) * Math.cos(t);
+                        pos[i*3+1] = r * Math.sin(p) * Math.sin(t);
+                        pos[i*3+2] = r * Math.cos(p);
+                        const h = Math.random();
+                        const c = new THREE.Color().setHSL(h < 0.5 ? 0.55 : (h < 0.8 ? 0.7 : 0.1), 0.7, 0.5);
+                        col[i*3] = c.r; col[i*3+1] = c.g; col[i*3+2] = c.b;
+                        siz[i] = Math.random() * 1.5 + 0.3;
+                    }
+                    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+                    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+                    geo.setAttribute('size', new THREE.BufferAttribute(siz, 1));
+                    return geo;
+                })(),
+                new THREE.PointsMaterial({ size: 1.5, vertexColors: true, transparent: true, opacity: 0.4, sizeAttenuation: true, blending: THREE.AdditiveBlending })
+            );
+            scene.add(particleSystem);
+            
+            await carregarGalaxia();
+            animate();
+        }
+
+        // Event listeners
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('click', onClick);
+        
+        init();
+    </script>
+</body>
+</html>

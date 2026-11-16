@@ -1,0 +1,26 @@
+# Core audio
+sounddevice>=0.5,<0.6
+numpy>=1.26,<3
+scipy>=1.16.3,<1.17
+
+# Cloud AI
+google-genai>=2.22,<3
+
+# Local LLM providers
+httpx>=0.27,<1
+
+# Local STT
+faster-whisper>=1.2.1,<1.3
+# faster-whisper 1.2.x uses av.open(metadata_errors=...), removed in newer PyAV.
+# PyAV 16.1 also provides Windows wheels for Python 3.14.
+av>=16.1,<17
+vosk>=0.3,<1
+
+# Local TTS
+piper-tts>=1.2,<2
+soundfile>=0.13,<0.14
+kokoro-onnx>=0.3,<1
+edge-tts>=7.2,<8
+
+# Optional: ElevenLabs (cloud) - usar versao compativel
+elevenlabs>=1.0,<3

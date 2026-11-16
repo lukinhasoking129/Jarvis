@@ -1,0 +1,11 @@
+# Runtime baseline is locked for CPython 3.14 x64 / Windows in requirements-win-py314.lock.
+Pillow>=11.1,<13
+httpx>=0.27,<1
+google-auth[requests]>=2.56,<3
+edge-tts>=7.2.8,<8
+uiautomation==2.0.29
+pystray==0.19.5
+pypdf>=5,<7
+psutil>=5.9,<7
+pynvml>=11.5,<12
+wmi>=1.5,<2

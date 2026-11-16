@@ -1,0 +1,41 @@
+# Environments / recovery copies / generated dependencies
+.venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+electron_build/dist/
+Jarvis Central-win32-x64/
+.nativefier/
+.vscode/
+tmp*/
+# Personal data, reports, models, credentials and session-bearing configs
+data/
+archive/
+reports/
+validation_*/
+piper_models/
+.env*
+/*.json
+**/nativefier.json
+*credentials*.json
+*client_secret*.json
+*token*.json
+fifth-mechanism-*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.sqlite*
+*.db*
+*.onnx
+*.gguf
+*.bin
+*.exe
+*.dll
+*.zip
+*.wav
+*.mp3
+*.mp4
+# Only the curated source trees are added by tools/version_guard.py.
