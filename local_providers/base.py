@@ -4,6 +4,7 @@ Based on Mark-LVI providers/base.py with Jarvis adaptations.
 """
 from __future__ import annotations
 import json
+from copy import deepcopy
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Awaitable, Literal, Protocol
@@ -288,6 +289,49 @@ class BaseEngine(BaseProvider, EngineProvider):
 # ──────────────────────────────────────────────────────────────
 # Helper: convert Jarvis tool declarations to provider format
 # ──────────────────────────────────────────────────────────────
+_GEMINI_JSON_TYPES = {
+    "OBJECT": "object", "ARRAY": "array", "STRING": "string",
+    "NUMBER": "number", "INTEGER": "integer", "BOOLEAN": "boolean", "NULL": "null",
+}
+
+
+def normalize_tool_schema(schema: Any) -> Any:
+    """Detach a schema and translate known Gemini types at schema nodes only.
+
+    This is not schema validation or a complete Gemini dialect conversion.
+    Unknown types and annotations survive unchanged; enum/default/const data
+    must never be interpreted as schemas, even when they contain a 'type' key.
+    """
+    result = deepcopy(schema)
+    if not isinstance(result, dict):
+        return result  # Includes valid JSON Schema boolean schemas.
+    kind = result.get("type")
+    if isinstance(kind, str):
+        result["type"] = _GEMINI_JSON_TYPES.get(kind, kind)
+    elif isinstance(kind, list):
+        result["type"] = [_GEMINI_JSON_TYPES.get(item, item) if isinstance(item, str) else item
+                          for item in kind]
+    for key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
+        if isinstance(result.get(key), dict):
+            result[key] = {name: normalize_tool_schema(child)
+                           for name, child in result[key].items()}
+    for key in ("items", "additionalItems", "additionalProperties", "contains", "propertyNames",
+                "not", "if", "then", "else", "unevaluatedItems", "unevaluatedProperties", "contentSchema"):
+        if key in result:
+            value = result[key]
+            result[key] = ([normalize_tool_schema(child) for child in value]
+                           if key == "items" and isinstance(value, list)
+                           else normalize_tool_schema(value))
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        if isinstance(result.get(key), list):
+            result[key] = [normalize_tool_schema(child) for child in result[key]]
+    if isinstance(result.get("dependencies"), dict):
+        result["dependencies"] = {
+            name: normalize_tool_schema(child) if isinstance(child, dict) else child
+            for name, child in result["dependencies"].items()}
+    return result
+
+
 def convert_tools_for_provider(
     jarvis_tools: list[dict],
     target_format: Literal["gemini", "openai", "anthropic"] = "gemini"
@@ -307,7 +351,7 @@ def convert_tools_for_provider(
                         "function": {
                             "name": fn["name"],
                             "description": fn.get("description", ""),
-                            "parameters": fn.get("parameters", {"type": "object", "properties": {}}),
+                            "parameters": normalize_tool_schema(fn.get("parameters", {"type": "object", "properties": {}})),
                         }
                     })
         return converted
@@ -320,7 +364,7 @@ def convert_tools_for_provider(
                     converted.append({
                         "name": fn["name"],
                         "description": fn.get("description", ""),
-                        "input_schema": fn.get("parameters", {"type": "object", "properties": {}}),
+                        "input_schema": normalize_tool_schema(fn.get("parameters", {"type": "object", "properties": {}})),
                     })
         return converted
     return jarvis_tools

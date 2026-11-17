@@ -278,6 +278,33 @@ falharam nas duas passagens; **nenhuma aprovação global ou integração em pro
 Essas duas passagens não são uma amostra estatística nem medem conversa com histórico,
 startup completo, execução/resposta final ou voz.
 
+O mesmo protocolo foi ensaiado com **Qwen2.5 3B/8.192 tokens/8 threads**, timeout
+HTTP de 180 s e alvo inalterado de 30 s. A primeira aritmética terminou em
+**ReadTimeout aos 180,037 s**; extração, ideias e lembretes foram omitidos após o erro,
+sem retry. Fonte: [3B com descoberta e pedidos distintos](<reports/speed/progressive-distinct-prefix-3b.json>).
+O 1.5B estava residente antes de selecionar o 3B; não se trata de comparação controlada
+de partida fria. O resultado não aprova o 3B nem mede sua qualidade nos casos omitidos.
+
+#### Compatibilidade dos schemas no transporte
+
+A revisão estática encontrou um defeito independente de latência: declarações no
+vocabulário Gemini usam tipos como `OBJECT`, `STRING` e `ARRAY`, mas o converter
+para OpenAI/Ollama e Anthropic os copiava sem normalizar para JSON Schema
+(`object`, `string`, `array`). O inventário é misto: algumas ferramentas já usam
+minúsculas. Os ensaios anteriores foram feitos com esse transporte legado; **não
+foram reescritos nem tratados como demonstração causal do defeito**.
+
+A correção normaliza somente tipos reconhecidos em nós de schema na fronteira do
+provider, com cópias independentes. Mantém nomes, descrições, limites, propriedades,
+`required`, `additionalProperties` e valores literais de `enum`/`default`/`const`.
+Não muda o inventário congelado do host, sua validação, permissões ou o formato
+Gemini. O guard do experimento compara agora o schema canônico de transporte;
+continua recusando perda ou alteração de restrições e ordem. Novos relatórios desse
+experimento registram `wire_schema_format=json-schema-lowercase-types-v1`.
+
+Não se atribui ganho de velocidade ou acerto a essa correção sem novo ensaio; o
+modelo/contexto pessoal continua inalterado e a homologação geral permanece aberta.
+
 O protótipo permite no máximo oito schemas selecionados cumulativamente e três
 requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
 execução/resposta final, histórico entre turnos ou transporte remoto. Recusa seleção
@@ -337,6 +364,16 @@ Os modelos 1.5B e 3B foram baixados para o Ollama para os testes. O 7B não foi 
 Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
+
+- Correção de fronteira dos schemas: **130 contratos offline PASS em 7,705 s**,
+  com ResourceWarning como erro, incluindo cinco novos testes de conversão e o
+  payload real do serializer nativo/compatível, sem rede/modelo. Mais **236 contratos
+  PASS em 22,654 s** no harness (20,980 s no unittest), 0 skips, fontes de produção
+  iguais antes/depois. Os conjuntos se sobrepõem. Guarda de 284 fontes e diff check
+  PASS; CI configurado para os novos testes, mas não executado remotamente.
+  Um assert adicional do marcador `wire_schema_format` foi validado depois no
+  subconjunto de conversão/descoberta. Nenhuma inferência com a correção aplicada
+  foi realizada nesta rodada: os resultados de modelo acima permanecem históricos.
 
 - Rodada de prefixo compartilhado: **71 contratos offline PASS em 3,548 s**,
   ResourceWarning como erro, guarda de 283 fontes e diff check PASS. Novo contrato
@@ -432,8 +469,14 @@ Ensaio do modelo (Ollama local já iniciado e modelo instalado; não despacha fe
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases arithmetic_full extract_full ideas_full reminders_full --identity --ctx 16384 --threads 8 --repeat 2 --timeout 120 --target-seconds 30 --output reports/speed/varied-full-1.5b-ctx16k-threads8.json
 .\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:1.5b --ctx 8192 --threads 8 --cases arithmetic_full ideas_full reminders_full --timeout 90 --target-seconds 30 --output reports/speed/progressive-tools-1.5b.json
 .\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:1.5b --ctx 8192 --threads 8 --cases arithmetic_full extract_full ideas_full reminders_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-distinct-prefix-1.5b.json
-.\.venv\Scripts\python.exe -B -W error::ResourceWarning -m unittest tests.test_speed_progressive_benchmark -q
+.\.venv\Scripts\python.exe -B -W error::ResourceWarning -m unittest tests.test_speed_progressive_benchmark tests.test_provider_schema_conversion -q
 ```
+
+Os comandos anteriores documentam os parâmetros dos ensaios históricos. O código
+atual aplica a normalização de tipos descrita acima; para uma nova medição use um
+nome de saída novo (por exemplo, `reports/speed/progressive-canonical-3b.json`), sem
+sobrescrever o registro legado. Nenhum comando atual reproduz retroativamente os
+bytes do transporte antigo.
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente
 para regenerá-los em outra instalação. O benchmark de modelo registra falhas em

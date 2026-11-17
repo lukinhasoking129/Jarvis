@@ -69,6 +69,16 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
         payload = checked_payload(self.provider, [Msg(role='user', text='x')], TOOLS)
         self.assertEqual(len(payload['tools']), 2)
 
+    def test_transport_compares_canonical_types_without_changing_inventory(self):
+        from copy import deepcopy
+        before = deepcopy(TOOLS)
+        payload = checked_payload(self.provider, [], TOOLS)
+        schema = payload['tools'][1]['function']['parameters']
+        self.assertEqual(schema['type'], 'object')
+        self.assertEqual(schema['properties']['status']['type'], 'string')
+        self.assertEqual(schema['properties']['status']['enum'], ['pendentes', 'concluidas'])
+        self.assertEqual(TOOLS, before)
+
     def test_transport_rejects_same_name_schema_corruption_or_reordering(self):
         from copy import deepcopy
         original = checked_payload(self.provider, [], TOOLS)
@@ -135,6 +145,7 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
             self.assertFalse(report['pass'])
             self.assertEqual(report['max_selected'], 8)
             self.assertEqual(report['max_output_tokens'], 96)
+            self.assertEqual(report['wire_schema_format'], 'json-schema-lowercase-types-v1')
             self.assertFalse(fixtures[0].base.exists())
             self.assertFalse(fixtures[0]._cleanups)
             self.assertIsNone(fixtures[0]._asyncioRunner._loop)

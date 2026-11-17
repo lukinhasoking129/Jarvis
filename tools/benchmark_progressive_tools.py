@@ -60,13 +60,16 @@ def select_schemas(calls, inventory, selected=()):
 
 def checked_payload(provider, messages, tools):
     """Require ordered names, descriptions and parameter schemas without mutation."""
+    from local_providers.base import convert_tools_for_provider
+
     snapshot = deepcopy(tools)
+    # Compare the provider wire format, not Gemini's uppercase type vocabulary.
+    # Conversion is independently covered by provider-schema contracts.
+    expected = [tool['function'] for tool in convert_tools_for_provider(
+        [{'function_declarations': deepcopy(snapshot)}], 'openai')]
     payload = provider._build_payload(messages, deepcopy(snapshot), temperature=0,
                                       max_tokens=MAX_OUTPUT_TOKENS, stream=False)
     actual = [tool.get('function') for tool in payload.get('tools', [])]
-    expected = [{'name': tool['name'], 'description': tool.get('description', ''),
-                 'parameters': tool.get('parameters', {'type': 'object', 'properties': {}})}
-                for tool in snapshot]
     if actual != expected:
         raise ValueError('Provider silently changed exposed schema inventory')
     return payload
@@ -168,6 +171,7 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     data = {'scope': 'Experimental HTTP schema discovery only; no application dispatch or profile changes.',
             'model': args.model, 'context': args.ctx, 'threads': args.threads,
+            'wire_schema_format': 'json-schema-lowercase-types-v1',
             'target_seconds': args.target_seconds, 'request_timeout_seconds': args.timeout,
             'timeout_scope': 'Per-request HTTP inactivity phases; NOT whole-case wall-clock deadline',
             'max_requests_per_case': MAX_REQUESTS, 'max_selected': MAX_SELECTED,
