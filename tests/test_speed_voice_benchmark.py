@@ -81,6 +81,32 @@ class VoiceBenchmarkTests(unittest.TestCase):
                 record_input_hash(directory, manifest, path, b'changed', generated=False)
             self.assertEqual(json.loads((directory / 'manifest.json').read_text())['sha256'][path.name], digest)
 
+    def test_synthesis_settings_cannot_silently_reuse_old_audio(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            original = {'voice': 'test', 'model_sha256': 'a', 'length_scale': 1.0}
+            verify_input_manifest(directory, ['command'], synthesis=original)
+            self.assertEqual(verify_input_manifest(directory, ['command'], synthesis=original)['synthesis'], original)
+            for changed in ({**original, 'length_scale': 1.2}, {**original, 'model_sha256': 'b'}):
+                with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'synthesis provenance'):
+                    verify_input_manifest(directory, ['command'], synthesis=changed)
+
+    def test_old_manifest_does_not_get_guessed_synthesis_provenance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            verify_input_manifest(directory, ['command'])
+            with self.assertRaisesRegex(ValueError, 'synthesis provenance'):
+                verify_input_manifest(directory, ['command'], synthesis={'voice': 'test'})
+            self.assertNotIn('synthesis', json.loads((directory / 'manifest.json').read_text()))
+
+    def test_recorded_missing_wav_is_not_regenerated_with_mixed_provenance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            manifest = verify_input_manifest(directory, ['command'])
+            record_input_hash(directory, manifest, directory / 'input-0.wav', b'generated', generated=True)
+            with self.assertRaisesRegex(ValueError, 'Recorded WAV is missing'):
+                verify_input_manifest(directory, ['command'])
+
     def test_unrelated_audit_events_are_not_network_attempts(self):
         network_guard('open', ('source.py', 'r', 0))
 

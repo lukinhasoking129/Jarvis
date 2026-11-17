@@ -42,17 +42,44 @@ LIST_COMMANDS = (
 )
 
 
-def verify_input_manifest(directory, texts):
+def synthesis_provenance():
+    """Describe actual synthesis inputs; hashes are evidence, not guessed labels."""
+    from importlib.metadata import version
+    voice = 'pt_BR-faber-medium'
+    model = ROOT / 'piper_models' / (voice + '.onnx')
+    config = ROOT / 'piper_models' / (voice + '.onnx.json')
+    with model.open('rb') as source:
+        model_hash = hashlib.file_digest(source, 'sha256').hexdigest()
+    return {'provider': 'piper', 'version': version('piper-tts'), 'voice': voice,
+            'model_sha256': model_hash,
+            'config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(),
+            'length_scale': 1.0, 'noise_scale': 0.667, 'noise_w_scale': 0.8,
+            'normalize_audio': True, 'volume': 1.0, 'speaker_id': None,
+            'sample_rate': json.loads(config.read_text(encoding='utf-8'))['audio']['sample_rate'],
+            'generation_scope': 'PiperTTS.speak complete WAV; before measured turn'}
+
+
+def verify_input_manifest(directory, texts, *, synthesis=None):
     """Never relabel cached audio with a different command or unknown provenance."""
     path = directory / 'manifest.json'
     expected = list(texts)
     if not path.exists():
         if any(directory.glob('input-*.wav')):
             raise ValueError('Cached WAVs require manifest.json; use a new synthetic input directory')
-        path.write_text(json.dumps({'texts': expected}, ensure_ascii=False, indent=2), encoding='utf-8')
+        initial = {'texts': expected}
+        if synthesis is not None:
+            initial['synthesis'] = synthesis
+        path.write_text(json.dumps(initial, ensure_ascii=False, indent=2), encoding='utf-8')
     data = json.loads(path.read_text(encoding='utf-8'))
     if data.get('texts') != expected:
         raise ValueError('Cached WAV command manifest does not match selected command set')
+    if synthesis is not None and data.get('synthesis') != synthesis:
+        raise ValueError('Cached WAV synthesis provenance missing or changed; use a new synthetic input directory')
+    for index in range(len(expected)):
+        name = f'input-{index}.wav'
+        # Never mix freshly generated audio with previously recorded missing WAVs.
+        if name in data.get('sha256', {}) and not (directory / name).is_file():
+            raise ValueError('Recorded WAV is missing; use a new synthetic input directory')
     return data
 
 
@@ -132,6 +159,7 @@ async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir
     rows, response_times, audio_chunks = [], [], []
     input_hashes = []
     try:
+        provenance = synthesis_provenance()
         await stt.warmup()
         await tts.warmup()
         startup = time.perf_counter() - started
@@ -149,7 +177,7 @@ async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir
         handle.on_response, handle.on_audio = response, audio
         with tempfile.TemporaryDirectory(prefix='jarvis-synthetic-wav-') as directory:
             inputs = input_dir or Path(directory)
-            manifest = verify_input_manifest(inputs, [row[0] for row in commands])
+            manifest = verify_input_manifest(inputs, [row[0] for row in commands], synthesis=provenance)
             for index, (text, expected, marker) in enumerate(commands):
                 path = inputs / f'input-{index}.wav'
                 preparation = time.perf_counter()
@@ -197,6 +225,7 @@ async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir
                 'stt_options': {'beam_size': beam_size, 'vad_filter': vad_filter,
                                 'cpu_threads': cpu_threads, 'compute_type': 'int8'},
                 'command_set': command_set, 'stt_model_path': str(stt_model),
+                'tts_synthesis': provenance,
                 'input_wav_sha256': input_hashes,
                 'threshold_first_answer_wav_seconds': 5, 'llm_chat_calls': llm.chat.await_count,
                 'pass': all(row['pass_threshold'] for row in rows) and llm.chat.await_count == 0,

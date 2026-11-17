@@ -150,14 +150,41 @@ Fontes: [Liste com duas threads](<reports/speed/voice-liste-threads2.json>) e
 como “Estima em estarefas” e “Estima os limpeitos”. A menor latência observada com
 quatro threads não corrige a qualidade; a ordem fixa e apenas quatro amostras não
 isolam causalmente o efeito das threads. Não se aplicou essa configuração ao App.
-Somente o modelo Whisper base estava presente no cache inspecionado nesta rodada;
-não foram baixados modelos de voz adicionais.
+Na rodada anterior somente o Whisper base estava no cache. Nesta continuação foi
+baixado o **Whisper small público**, sem token, para o cache de benchmark ignorado
+pelo Git (snapshot `536b0662742c02347bc0e980a01041f333bce120`). O cache padrão do
+usuário recusou criação com WinError 5; não se alteraram suas permissões. O download
+foi concluído em um diretório do benchmark, sem instalar pacotes nem mudar o perfil.
+
+Com os **mesmos quatro hashes WAV** acima, small CPU/int8/4 threads, beam 5/VAD ligado:
+**0/4 comandos corretos**, STT **10,100–14,959 s** e startup dos provedores **24,108 s**.
+Fonte: [Whisper small, quatro threads](<reports/speed/voice-liste-small-threads4.json>).
+Também reprovado: não se selecionou esse modelo maior. A comparação sequencial de
+quatro áudios não mede confiabilidade geral nem isola aquecimento/carga do computador.
 
 O benchmark agora aceita `--command-set mostre|liste` e `--cpu-threads 1..8`, sem
 mudar padrões do aplicativo. Para reutilizar áudios, exige um manifesto dos comandos
-e hashes por WAV: recusa comandos divergentes, WAVs alterados ou cache legado sem
-manifesto. Use um novo diretório para regenerar o cache legado; não se deve criar
-um manifesto retrospectivo para alegar proveniência não registrada.
+e hashes por WAV. O manifesto novo também registra versão do Piper, voz, SHA-256
+do ONNX/config e parâmetros de síntese (escalas, normalização, volume, speaker e
+sample rate do modelo). Recusa comandos/configuração divergentes, WAVs alterados,
+WAV previamente registrado mas ausente e cache legado sem proveniência de síntese.
+Os relatórios antigos preservam a comparação válida dos mesmos bytes, mas não
+comprovam retrospectivamente a configuração geradora. Use novos diretórios para
+regenerar o cache legado; não crie manifestos retrospectivos com valores presumidos.
+
+Uma regeneração independente com manifesto completo, base CPU4/beam5/VAD ligado,
+acertou **1/4** comandos; somente rotinas retornou primeira resposta WAV em **4,150 s**.
+Os outros três pedidos caíram na proibição de inferência do ensaio. STT variou de
+**2,498 a 4,709 s**; o conjunto continua **FAIL**. Esses WAVs são novos e não devem
+ser tratados como a mesma amostra do comparativo small/base acima. Fonte:
+[regeneração com proveniência completa](<reports/speed/voice-liste-provenance-v2.json>).
+
+A revisão do caminho exercitado confirmou WAV Piper 22.050 Hz e resampling pelo
+decoder faster-whisper para 16.000 Hz; não demonstrou erro de sample rate que
+explique essas transcrições. Encontrou separadamente que o campo configurável
+`sample_rate` do provider Piper não é aplicado (a saída segue a voz). Isso não
+altera o ensaio com a taxa nativa 22.050 Hz e não foi corrigido silenciosamente
+como suposta otimização de velocidade.
 
 A resposta WAV recebida pelo callback não comprova reprodução no alto-falante.
 Voz sintética limpa, da mesma voz de TTS, também não comprova acurácia com sotaques,
@@ -237,6 +264,12 @@ Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
   incluindo nove contratos do benchmark de voz (com recusa de manifesto/hash
   divergentes). Nenhum arquivo de produção do App foi alterado nessa rodada.
 
+- Revisão adicional e candidato Whisper small: 44 testes direcionados PASS em
+  2,084 s, incluindo 12 contratos de voz (configuração geradora divergente, manifesto
+  antigo e WAV registrado ausente). Nova execução de voz validou gravação de
+  proveniência completa, mas reprovou o critério funcional 1/4. Sem mudança de
+  configuração ou código de produção do App nessa rodada.
+
 Os conjuntos têm testes em comum: **não somar como testes distintos**.
 Não representam suíte global, conformidade do LLM, GUI com modelo real ou áudio físico.
 
@@ -262,10 +295,10 @@ modelos nem aplica configurações). Substitua o caminho de exemplo por seu snap
 
 ```powershell
 $model = 'C:\cache\faster-whisper-base\snapshot'
-.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs-v2 --output reports/speed/voice-paired-default-v2.json
-.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs-v2 --beam-size 1 --no-vad --output reports/speed/voice-paired-fast-v2.json
-.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --command-set liste --cpu-threads 2 --input-dir reports/speed/voice-liste-paired --output reports/speed/voice-liste-threads2.json
-.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --command-set liste --cpu-threads 4 --input-dir reports/speed/voice-liste-paired --output reports/speed/voice-liste-threads4.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs-v3 --output reports/speed/voice-paired-default-v2.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs-v3 --beam-size 1 --no-vad --output reports/speed/voice-paired-fast-v2.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --command-set liste --cpu-threads 2 --input-dir reports/speed/voice-liste-provenance-v3 --output reports/speed/voice-liste-threads2.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --command-set liste --cpu-threads 4 --input-dir reports/speed/voice-liste-provenance-v3 --output reports/speed/voice-liste-threads4.json
 ```
 
 Exit code 1 nesses ensaios de voz significa critério reprovado (como nos resultados
