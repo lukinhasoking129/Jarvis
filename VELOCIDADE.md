@@ -58,11 +58,13 @@ uma fonte de concorrência; **não é uma medição de redução no tempo de abe
 
 O formulário de modelo agora carrega o perfil selecionado e preserva contexto,
 threads, GPU, limite de tokens, temperatura, top-p, timeout e keep-alive ao editar
-a conexão. O pipeline respeita o limite de tokens do perfil. Não aumenta contexto
-nem substitui o modelo sem seleção explícita. Limite remanescente encontrado na
-revisão: o engine ainda chama o LLM com temperatura 0,7; preservar o valor no
-formulário não significa que a geração o respeite. Isso não foi apresentado como
-ganho de velocidade; os benchmarks sintéticos usam temperatura 0.
+a conexão. O pipeline respeita o limite de tokens e a temperatura do perfil,
+inclusive nas gerações após ferramentas. O engine genérico conserva 0,7 como
+padrão quando não há configuração explícita; o host transmite o perfil validado.
+Valores booleanos, não finitos e fora de 0–2 são rejeitados. Essa correção elimina
+uma divergência de configuração/reprodutibilidade, **não comprova ganho de latência**.
+Não aumenta contexto nem substitui o modelo sem seleção explícita. Os benchmarks
+sintéticos registrados usam temperatura 0; não foram refeitos por esta correção.
 
 ### 4. Prompt compacto experimental, desativado
 
@@ -148,7 +150,11 @@ Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 - 58 testes da fundação, wrapper nativo e versionamento: PASS em 4,267 s.
 - Integração de startup confirma atalhos só no perfil local PT-BR; remoto/outro
-  idioma não ativam, e o limite de tokens selecionado chega ao engine.
+  idioma não ativam, e os limites de tokens e temperatura selecionados chegam ao engine.
+- Após corrigir a temperatura antes fixada em 0,7: 79 testes direcionados PASS em
+  3,518 s; 236 contratos offline novamente PASS em 25,860 s no harness, sem skips
+  e com fontes de produção iguais antes/depois. Essa correção preserva a seleção
+  do perfil; não é evidência de redução de latência nem um novo ensaio do modelo.
 
 Os conjuntos têm testes em comum: **não somar como testes distintos**.
 Não representam suíte global, conformidade do LLM, GUI com modelo real ou áudio físico.

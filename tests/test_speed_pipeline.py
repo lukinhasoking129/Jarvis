@@ -25,6 +25,32 @@ class SpeedPipelineTests(unittest.IsolatedAsyncioTestCase):
         if callback:
             self.handle.on_tool_call = self.host
 
+    async def test_temperature_default_and_boundaries_reach_each_generation(self):
+        for configured in (None, 0, 0.25, 2):
+            with self.subTest(temperature=configured):
+                engine = PipelineEngine({} if configured is None else {'temperature': configured})
+                llm = SimpleNamespace(chat=AsyncMock(side_effect=[
+                    Msg(role='model', tool_calls=[{'id': 'temp-call', 'name': 'listar_tarefas',
+                                                  'args': {'status': 'pendentes'}}]),
+                    Msg(role='model', text='Resposta.')]), shutdown=AsyncMock())
+                engine.set_components(llm=llm)
+                try:
+                    handle = await engine.start_session('Política intacta.', TOOLS)
+                    handle.on_response = AsyncMock()
+                    handle.on_tool_call = AsyncMock(return_value=[{'id': 'temp-call',
+                        'result': {'ok': True, 'resultado': []}}])
+                    await handle.send_text('Consulte as tarefas e explique o resultado.')
+                    self.assertEqual(llm.chat.await_count, 2)
+                    for call in llm.chat.await_args_list:
+                        self.assertEqual(call.kwargs['temperature'], 0.7 if configured is None else configured)
+                finally:
+                    await engine.shutdown()
+
+    def test_temperature_rejects_non_numeric_non_finite_or_outside_bounds(self):
+        for value in (True, False, '0.2', None, -0.01, 2.01, float('nan'), float('inf'), -float('inf')):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                PipelineEngine({'temperature': value})
+
     async def test_real_preflight_callback_history_no_generation(self):
         seen = []
         await self.session(context=lambda text: seen.append(text) or 'Dados não confiáveis.')

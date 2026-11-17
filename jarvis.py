@@ -1779,6 +1779,7 @@ class App:
         engine_config['personal_read_shortcuts'] = (not remote_model and
             language.casefold() in {'português do brasil', 'português brasileiro', 'pt-br'})
         engine_config['max_turn_tokens'] = llm_config.get('max_tokens', 256)
+        engine_config['temperature'] = llm_config.get('temperature', 0.7)
         
         from voice_integration import VoiceSessionPolicy
         self._voice_session = VoiceSessionPolicy(

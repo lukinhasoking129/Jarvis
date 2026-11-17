@@ -131,6 +131,12 @@ class PipelineEngine(BaseEngine):
         self.vad_threshold = config.get("vad_threshold", 0.5)
         self.silence_timeout = config.get("silence_timeout", 1.5)
         self.max_turn_tokens = config.get("max_turn_tokens", 768)
+        # Keep the generic engine's legacy default; the host supplies the selected
+        # profile value explicitly so benchmark and session settings can agree.
+        temperature = config.get("temperature", 0.7)
+        if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
+            raise ValueError("temperature deve ser um número finito entre 0 e 2")
+        self.temperature = float(temperature)
         self.auto_vision = config.get("auto_vision", True)
 
         def limit(key: str, default: int, *, minimum: int = 1) -> int:
@@ -520,7 +526,7 @@ class PipelineEngine(BaseEngine):
             } if self.on_stage is not None else {}
             self._stage(session, "generation", "started", started=started, **request_metrics)
             try:
-                response = await session.llm.chat(messages, budget_tools, temperature=0.7,
+                response = await session.llm.chat(messages, budget_tools, temperature=self.temperature,
                                                   max_tokens=self.max_turn_tokens)
             except asyncio.CancelledError:
                 self._stage(session, "generation", "cancelled", started=started, **request_metrics)

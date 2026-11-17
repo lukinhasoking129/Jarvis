@@ -235,6 +235,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cfg.llm_config["keep_alive"], "24h")
             self.assertTrue(cfg.engine_config["personal_read_shortcuts"])
             self.assertEqual(cfg.engine_config["max_turn_tokens"], cfg.llm_config["max_tokens"])
+            self.assertEqual(cfg.engine_config["temperature"], cfg.llm_config["temperature"])
             cfg.engine_config["context_provider"]("Prefiro respostas curtas.")
             first_turn = first.turn_id
             self.assertEqual(first.user_text, "Prefiro respostas curtas.")
@@ -256,10 +257,11 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             app.model_profile = {**app.model_profile, "allow_cloud": True}
             app.root = Mock()
             with patch("app_advanced.runtime_llm_config", return_value=("llm:remote", {
-                    "max_tokens": 123})), patch("jarvis.messagebox.askyesno", return_value=True):
+                    "max_tokens": 123, "temperature": 0.25})),  patch("jarvis.messagebox.askyesno", return_value=True):
                 app.start_local_pipeline()
             self.assertFalse(runtimes[-1].config.engine_config["personal_read_shortcuts"])
             self.assertEqual(runtimes[-1].config.engine_config["max_turn_tokens"], 123)
+            self.assertEqual(runtimes[-1].config.engine_config["temperature"], 0.25)
 
 
 if __name__ == "__main__":
