@@ -47,7 +47,7 @@ jobs:
         run: python tools/audit_ai_capabilities.py contracts
 
       - name: Run offline speed and prompt safety contracts without a model
-        run: python -m unittest tests.test_speed_policy tests.test_speed_pipeline tests.test_speed_host tests.test_speed_prompts tests.test_speed_benchmark tests.test_speed_voice_benchmark
+        run: python -m unittest tests.test_speed_policy tests.test_speed_pipeline tests.test_speed_host tests.test_speed_prompts tests.test_speed_benchmark tests.test_speed_voice_benchmark tests.test_speed_progressive_benchmark
 
       - name: Set up Node.js for the desktop runtime
         uses: actions/setup-node@v4

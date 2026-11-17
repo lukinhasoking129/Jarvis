@@ -225,6 +225,48 @@ fila de um worker que pode continuar ativo, mas não mata nem confirma término 
 trabalho nativo. O ensaio 3B acima ainda é anterior a essa proteção: a segunda
 passagem pode ter sofrido interferência do trabalho da primeira.
 
+### Experimento isolado: schemas sob demanda
+
+Foi criado um experimento **fora do engine e da interface** para não enviar os 48
+schemas completos na primeira requisição. Ele mantém o prompt normal, a identidade,
+os nomes das 48 ferramentas e suas restrições; inicialmente expõe apenas
+`discover_tool_schemas`. A descoberta só seleciona schemas declarados para a próxima
+requisição: não executa ferramentas, não concede autorização nem altera o perfil.
+
+No ensaio Qwen2.5 1.5B/8.192 tokens/8 threads, a primeira requisição de aritmética
+caiu de **34.155 para 12.925 caracteres de payload** (redução de cerca de 62,2%).
+Mesmo assim, expirou em **90,069 s**. As consultas de ideias e lembretes planejadas
+não foram executadas após esse timeout. Fonte: [descoberta experimental](<reports/speed/progressive-tools-1.5b.json>).
+Isso prova redução do payload serializado, **não ganho de latência, qualidade ou
+retenção integral do contexto**. Não foi feita integração em produção.
+
+O protótipo permite no máximo oito schemas selecionados cumulativamente e três
+requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
+execução/resposta final, histórico entre turnos ou transporte remoto. Recusa seleção
+inválida, repetida, desconhecida, lote misto e chamada de ferramenta não exposta;
+confere também se o serializer perdeu nomes, descrições ou parâmetros, inclusive
+ordem, por truncamento ou alteração silenciosa. Os schemas originais não são
+substituídos por parâmetros genéricos. O relatório mede o total do caso, incluindo
+gerações extras de descoberta, contra o alvo de 30 s. O `--timeout` é de inatividade
+HTTP **por requisição**, não prazo global de um turno; até três requisições podem
+custar mais que esse valor. O ensaio observado fez só uma requisição e não recebeu
+resposta: não mediu qualidade da seleção nem latência das fases seguintes.
+
+A revisão do benchmark também endureceu a parada: um erro de transporte ambíguo,
+não apenas timeout, interrompe os casos seguintes sem retry. Os novos relatórios
+explicitam limites, casos tentados e casos omitidos. O relatório observado foi
+preservado no formato original; não recebeu medições retrospectivas. Os contratos
+validam o protocolo e o serializer com respostas falsas, não SessionPolicy,
+cancelamento, aprovação, taint nem correspondência OpenAI de IDs. `tools_dispatched=0`
+é uma descrição do caminho sem executor, não uma medição de efeitos por spy.
+
+Uma revisão de arquitetura identificou que qualquer integração futura deve preservar
+**todo o inventário congelado no SessionPolicy**, as aprovações e o contexto/taint
+original. A seleção interna não pode chegar ao executor nem renovar quotas; seleção
+de schema não é permissão. Essas garantias de integração ainda não foram homologadas.
+O experimento usa somente serviços/bancos temporários e HTTP loopback sem dispatch;
+não usa dados pessoais, microfone, áudio, nuvem nem modifica configurações do usuário.
+
 Esses ensaios medem decisão HTTP sintética, não a execução da ferramenta e a resposta
 final. Uma chamada correta com uma ferramenta não comprova domínio de todas as
 capacidades. A resposta de 6,304 s foi **reprovada**, não contada como ganho: o modelo
@@ -257,6 +299,13 @@ Os modelos 1.5B e 3B foram baixados para o Ollama para os testes. O 7B não foi 
 Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
+
+- Rodada de descoberta experimental: **70 contratos offline PASS em 4,064 s**,
+  com ResourceWarning tratado como erro; guarda de 283 fontes e diff check PASS.
+  Inclui recusa de schema alterado com mesmo nome, seleção mista/desconhecida,
+  esgotamento de descoberta, falha de transporte entre fases e omissão dos casos
+  seguintes com cleanup dos bancos/runner. Não comprova integração em produção.
+  CI recebeu os contratos offline, mas não foi executado remotamente.
 
 - Rodada de tarefas variadas: **64 testes direcionados PASS em 3,750 s**, guarda de
   281 fontes e diff check aprovados. Inclui oráculos exatos, limite finito/positivo,
@@ -337,6 +386,8 @@ Ensaio do modelo (Ollama local já iniciado e modelo instalado; não despacha fe
 ```powershell
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases full --compact --identity --ctx 8192 --timeout 150 --output reports/speed/compact-full-1.5b.json
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases arithmetic_full extract_full ideas_full reminders_full --identity --ctx 16384 --threads 8 --repeat 2 --timeout 120 --target-seconds 30 --output reports/speed/varied-full-1.5b-ctx16k-threads8.json
+.\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:1.5b --ctx 8192 --threads 8 --cases arithmetic_full ideas_full reminders_full --timeout 90 --target-seconds 30 --output reports/speed/progressive-tools-1.5b.json
+.\.venv\Scripts\python.exe -B -W error::ResourceWarning -m unittest tests.test_speed_progressive_benchmark -q
 ```
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente

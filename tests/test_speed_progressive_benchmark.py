@@ -1,0 +1,194 @@
+"""Offline contracts for the experimental non-dispatch discovery benchmark."""
+import json
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import httpx
+from local_providers.base import Msg
+from local_providers.llm_openai import OllamaLLM
+from tools.benchmark_progressive_tools import (
+    SELECTOR, checked_payload, run_case, select_schemas, selector_declaration,
+)
+
+TOOLS = [{'name': 'listar_ideias', 'description': 'Ideias',
+          'parameters': {'type': 'OBJECT', 'properties': {}}},
+         {'name': 'listar_tarefas', 'description': 'Tarefas',
+          'parameters': {'type': 'OBJECT', 'properties': {
+              'status': {'type': 'STRING', 'enum': ['pendentes', 'concluidas']}}}}]
+
+
+def response(text='', name=None, args=None):
+    raw = {'content': text}
+    if name:
+        raw['tool_calls'] = [{'function': {'name': name, 'arguments': args or {}}}]
+    result = Mock()
+    result.json.return_value = {'message': raw}
+    return result
+
+
+class ProgressiveBenchmarkTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = OllamaLLM({'native_api': True, 'model': 'synthetic'})
+
+    def test_catalog_contains_every_name_without_argument_schemas(self):
+        decl = selector_declaration(TOOLS)
+        self.assertEqual(decl['parameters']['properties']['names']['items']['enum'],
+                         ['listar_ideias', 'listar_tarefas'])
+        with self.assertRaises(ValueError):
+            selector_declaration([*TOOLS, TOOLS[0]])
+        with self.assertRaises(ValueError):
+            selector_declaration([{'name': SELECTOR}])
+
+    def test_selection_rejects_malformed_unknown_duplicate_mixed_and_repeated(self):
+        valid = {'name': SELECTOR, 'args': {'names': ['listar_ideias']}}
+        for calls in ([], [valid, valid], [{'name': 'listar_ideias', 'args': {}}],
+                      [{'name': SELECTOR, 'args': {'names': ['missing']}}],
+                      [{'name': SELECTOR, 'args': {'names': 'listar_ideias'}}],
+                      [{'name': SELECTOR, 'args': {'names': ['listar_ideias'] * 2}}],
+                      [{'name': SELECTOR, 'args': {'names': [True]}}],
+                      [{'name': SELECTOR, 'args': {'names': ['listar_ideias'], 'execute': True}}]):
+            with self.subTest(calls=calls), self.assertRaises(ValueError):
+                select_schemas(calls, TOOLS)
+        with self.assertRaises(ValueError):
+            select_schemas([valid], TOOLS, ['listar_ideias'])
+        selected = select_schemas([valid], TOOLS)
+        selected[0]['parameters']['properties']['injected'] = {}
+        self.assertNotIn('injected', TOOLS[0]['parameters']['properties'])
+
+    def test_cumulative_schema_limit(self):
+        tools = [{'name': str(i)} for i in range(9)]
+        with self.assertRaises(ValueError):
+            select_schemas([{'name': SELECTOR, 'args': {'names': ['8']}}], tools,
+                           [str(i) for i in range(8)])
+
+    def test_transport_detects_silent_budget_trimming(self):
+        fake = SimpleNamespace(_build_payload=lambda *a, **kw: {'tools': []})
+        with self.assertRaises(ValueError):
+            checked_payload(fake, [], TOOLS)
+        payload = checked_payload(self.provider, [Msg(role='user', text='x')], TOOLS)
+        self.assertEqual(len(payload['tools']), 2)
+
+    def test_transport_rejects_same_name_schema_corruption_or_reordering(self):
+        from copy import deepcopy
+        original = checked_payload(self.provider, [], TOOLS)
+        for mutate in ('schema', 'order'):
+            payload = deepcopy(original)
+            if mutate == 'schema':
+                payload['tools'][0]['function']['parameters'] = {}
+            else:
+                payload['tools'].reverse()
+            fake = SimpleNamespace(_build_payload=lambda *a, **kw: payload)
+            with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                checked_payload(fake, [], TOOLS)
+
+    def test_discovery_round_exhaustion_and_mixed_batch_rejection(self):
+        tools = [{'name': str(i)} for i in range(3)]
+        client = Mock()
+        client.post.side_effect = [response(name=SELECTOR, args={'names': [str(i)]}) for i in range(3)]
+        row = run_case(client, self.provider, tools, 'Policies.', 'ideas_full')
+        self.assertEqual(row['quality_reason'], 'discovery_round_budget_exhausted')
+        self.assertFalse(row['quality_pass'])
+        self.assertEqual(client.post.call_count, 3)
+        with self.assertRaises(ValueError):
+            select_schemas([{'name': SELECTOR, 'args': {'names': ['listar_ideias']}},
+                            {'name': 'listar_ideias', 'args': {}}], TOOLS)
+        for calls in (None, [None]):
+            with self.assertRaises(ValueError):
+                select_schemas(calls, TOOLS)
+
+    def test_transport_error_between_discovery_phases_stops_case(self):
+        client = Mock()
+        client.post.side_effect = [response(name=SELECTOR, args={'names': ['listar_ideias']}),
+                                   httpx.ReadError('ambiguous transport')]
+        row = run_case(client, self.provider, TOOLS, 'Policies.', 'ideas_full')
+        self.assertTrue(row['stopped_after_transport_error'])
+        self.assertFalse(row['stopped_after_timeout'])
+        self.assertIn('seconds', row['requests'][-1])
+        self.assertIn('error', row['requests'][-1])
+        self.assertEqual(client.post.call_count, 2)
+
+    def test_main_stops_transport_failure_records_skips_and_cleans_fixture(self):
+        from pathlib import Path
+        import tempfile
+        from tools.benchmark_progressive_tools import main
+        from tests.test_capability_tools import CapabilityRouteTests
+        original_setup = CapabilityRouteTests.setUp
+        fixtures = []
+        def capture(fixture):
+            original_setup(fixture)
+            fixtures.append(fixture)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'report.json'
+            client = Mock()
+            client.post.side_effect = httpx.RemoteProtocolError('ambiguous transport')
+            with patch.object(CapabilityRouteTests, 'setUp', capture), \
+                    patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full', 'ideas_full',
+                                       '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            self.assertEqual(client.post.call_count, 1)
+            self.assertEqual(report['attempted_cases'], ['arithmetic_full'])
+            self.assertEqual(report['skipped_cases'], ['ideas_full'])
+            self.assertFalse(report['pass'])
+            self.assertEqual(report['max_selected'], 8)
+            self.assertEqual(report['max_output_tokens'], 96)
+            self.assertFalse(fixtures[0].base.exists())
+            self.assertFalse(fixtures[0]._cleanups)
+            self.assertIsNone(fixtures[0]._asyncioRunner._loop)
+
+    def test_general_answer_does_not_require_discovery(self):
+        client = Mock()
+        client.post.return_value = response('42')
+        row = run_case(client, self.provider, TOOLS, 'Policies stay unchanged.', 'arithmetic_full')
+        self.assertTrue(row['quality_pass'])
+        self.assertEqual(row['tools_dispatched'], 0)
+        self.assertEqual(client.post.call_count, 1)
+        self.assertEqual(row['requests'][0]['exposed_names'], [SELECTOR])
+
+    def test_discovery_then_tool_decision_native_name_pair_without_execution(self):
+        client = Mock()
+        client.post.side_effect = [response(name=SELECTOR, args={'names': ['listar_ideias']}),
+                                   response(name='listar_ideias')]
+        row = run_case(client, self.provider, TOOLS, 'Policies unchanged.', 'ideas_full')
+        self.assertTrue(row['quality_pass'])
+        self.assertEqual(row['tools_dispatched'], 0)
+        second = client.post.call_args_list[1].kwargs['json']
+        receipt = second['messages'][-1]
+        selector_call = second['messages'][-2]['tool_calls'][0]
+        self.assertEqual(receipt['tool_name'], SELECTOR)
+        self.assertEqual(selector_call['function']['name'], SELECTOR)
+        result = json.loads(receipt['content'])
+        self.assertFalse(result['authorization_granted'])
+        self.assertFalse(result['executed'])
+        self.assertEqual(row['requests'][1]['exposed_names'], [SELECTOR, 'listar_ideias'])
+
+    def test_direct_non_exposed_call_is_rejected(self):
+        client = Mock()
+        client.post.return_value = response(name='listar_ideias')
+        row = run_case(client, self.provider, TOOLS, 'Policies.', 'ideas_full')
+        self.assertFalse(row['quality_pass'])
+        self.assertEqual(row['quality_reason'], 'called_schema_not_exposed')
+
+    def test_repeated_discovery_and_unknown_names_fail_without_retry(self):
+        for names in (['missing'], ['listar_ideias']):
+            client = Mock()
+            client.post.return_value = response(name=SELECTOR, args={'names': names})
+            row = run_case(client, self.provider, TOOLS, 'Policies.', 'ideas_full')
+            self.assertFalse(row['quality_pass'])
+            self.assertLessEqual(client.post.call_count, 2)
+            self.assertEqual(row['tools_dispatched'], 0)
+
+    def test_timeout_stops_same_case_before_next_discovery_request(self):
+        client = Mock()
+        client.post.side_effect = httpx.ReadTimeout('synthetic timeout')
+        row = run_case(client, self.provider, TOOLS, 'Policies.', 'ideas_full')
+        self.assertTrue(row['stopped_after_timeout'])
+        self.assertFalse(row['pass_threshold'])
+        self.assertEqual(client.post.call_count, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
