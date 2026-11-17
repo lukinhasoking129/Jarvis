@@ -110,13 +110,16 @@ def run_case(client, provider, inventory, prompt, case, *, target_seconds=30, ti
             response = client.post('/api/chat', json=payload, timeout=timeout_seconds)
             response.raise_for_status()
             raw = response.json()
+            request.update(seconds=round(time.perf_counter() - request_started, 6))
+            request.update({key: raw.get(key) for key in ('prompt_eval_count', 'prompt_eval_duration',
+                'eval_count', 'eval_duration', 'load_duration', 'done_reason', 'done')})
             if raw.get('done') is False or raw.get('done_reason') == 'length':
+                # Keep diagnostic evidence, never decode/advance an incomplete call.
+                request['incomplete_message'] = raw.get('message')
+                row['quality_reason'] = 'incomplete_model_response'
                 raise ValueError('Incomplete or output-limited model response')
             message = provider._decode_message(raw['message'])
-            request.update(seconds=round(time.perf_counter() - request_started, 6),
-                           text=message.text, calls=message.tool_calls or [])
-            request.update({key: raw.get(key) for key in ('prompt_eval_count', 'prompt_eval_duration',
-                'eval_count', 'eval_duration', 'load_duration', 'done_reason')})
+            request.update(text=message.text, calls=message.tool_calls or [])
             calls = message.tool_calls or []
             if any(call.get('name') == SELECTOR for call in calls):
                 schemas = select_schemas(calls, inventory, selected)

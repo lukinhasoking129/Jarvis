@@ -181,6 +181,32 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
             self.assertLessEqual(client.post.call_count, 2)
             self.assertEqual(row['tools_dispatched'], 0)
 
+    def test_incomplete_response_preserves_metrics_without_decoding_or_discovery(self):
+        for ending in ({'done': False}, {'done': True, 'done_reason': 'length'}):
+            with self.subTest(ending=ending):
+                client = Mock()
+                raw = {'message': {'content': '', 'tool_calls': [{'function': {
+                    'name': SELECTOR, 'arguments': {'names': ['listar_ideias']}}}]},
+                    'eval_count': 96, 'prompt_eval_count': 3300,
+                    'prompt_eval_duration': 123000000, 'eval_duration': 456000000,
+                    'load_duration': 12000000, **ending}
+                client.post.return_value.json.return_value = raw
+                with patch.object(self.provider, '_decode_message',
+                                  side_effect=AssertionError('Incomplete calls must not be decoded')):
+                    row = run_case(client, self.provider, TOOLS, 'Policies.', 'ideas_full')
+                self.assertFalse(row['quality_pass'])
+                self.assertFalse(row['pass_threshold'])
+                self.assertEqual(row['quality_reason'], 'incomplete_model_response')
+                self.assertEqual(client.post.call_count, 1)
+                request = row['requests'][0]
+                self.assertEqual(request['eval_count'], 96)
+                self.assertEqual(request['prompt_eval_duration'], 123000000)
+                self.assertEqual(request['incomplete_message'], raw['message'])
+                self.assertEqual(request['done'], ending['done'])
+                self.assertEqual(request['done_reason'], ending.get('done_reason'))
+                self.assertIn('error', request)
+                self.assertNotIn('calls', request)
+
     def test_timeout_stops_same_case_before_next_discovery_request(self):
         client = Mock()
         client.post.side_effect = httpx.ReadTimeout('synthetic timeout')

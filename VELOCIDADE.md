@@ -240,6 +240,44 @@ não foram executadas após esse timeout. Fonte: [descoberta experimental](<repo
 Isso prova redução do payload serializado, **não ganho de latência, qualidade ou
 retenção integral do contexto**. Não foi feita integração em produção.
 
+#### Pedidos distintos com o mesmo prefixo
+
+Uma rodada adicional manteve Qwen2.5 1.5B/8.192 tokens/8 threads e elevou o timeout
+HTTP para 180 s, sem elevar o alvo de aprovação de 30 s. O Ollama não tinha modelo
+residente no início; os quatro pedidos foram sequenciais, com prompt comum, mas
+entradas diferentes. Fonte: [pedidos distintos com prefixo comum](<reports/speed/progressive-distinct-prefix-1.5b.json>).
+
+| Pedido | Tempo total | Qualidade | Alvo <30 s com acerto |
+|---|---:|---|---|
+| Aritmética | 125,320 s | Resposta `42` correta | FAIL |
+| Extração JSON | 5,919 s | JSON Aurora correto | PASS isolado |
+| Ideias | 10,232 s | Pediu título desnecessário; não consultou | FAIL |
+| Lembretes | 26,533 s | Resposta incompleta/limitada | FAIL |
+
+A avaliação do prompt caiu de **115,966 s** no primeiro pedido para **3,395 s** na
+extração e **1,278 s** em ideias, conforme métricas do servidor. Isso é compatível
+com reutilização do prefixo entre entradas distintas; não isola causalmente cache,
+carga, nem comprova retenção de todas as políticas. O único PASS de latência/qualidade
+foi a extração: **o conjunto continua reprovado** e nenhuma descoberta de schema
+bem-sucedida foi demonstrada. A primeira resposta permanece lenta.
+
+O relatório original não preservou os contadores da resposta incompleta de lembretes,
+pois o benchmark rejeitava o término antes de copiá-los. O instrumento foi corrigido
+para registrar métricas e mensagem incompleta **sem decodificar, selecionar schema ou
+contar sucesso**. Não foram inventados contadores para completar esse relatório.
+
+Uma repetição separada, sem descarregar o modelo, confirmou o limite funcional:
+aritmética **3,770 s** e extração **7,243 s**, ambas corretas; ideias **12,951 s**,
+novamente pedindo título sem chamar ferramenta; lembretes **29,814 s**, com
+`done_reason=length` e **96 tokens**. A mensagem parcial de lembretes pede data/gatilho
+que não são necessários para a consulta solicitada. Portanto, aumentar o limite de
+saída não foi adotado como suposta correção: não há evidência de descoberta correta
+interrompida. Fonte: [repetição com métricas incompletas preservadas](<reports/speed/progressive-distinct-prefix-repeat-1.5b.json>).
+Os dois casos sem ferramenta passaram quentes, mas os dois casos de ferramentas
+falharam nas duas passagens; **nenhuma aprovação global ou integração em produção**.
+Essas duas passagens não são uma amostra estatística nem medem conversa com histórico,
+startup completo, execução/resposta final ou voz.
+
 O protótipo permite no máximo oito schemas selecionados cumulativamente e três
 requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
 execução/resposta final, histórico entre turnos ou transporte remoto. Recusa seleção
@@ -299,6 +337,12 @@ Os modelos 1.5B e 3B foram baixados para o Ollama para os testes. O 7B não foi 
 Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
+
+- Rodada de prefixo compartilhado: **71 contratos offline PASS em 3,548 s**,
+  ResourceWarning como erro, guarda de 283 fontes e diff check PASS. Novo contrato
+  garante que resposta incompleta preserva métricas/mensagem, mas não passa pelo
+  decoder nem inicia descoberta seguinte. Alterações restritas ao benchmark/teste
+  e documentação; perfil, engine e executor de produção não foram alterados.
 
 - Rodada de descoberta experimental: **70 contratos offline PASS em 4,064 s**,
   com ResourceWarning tratado como erro; guarda de 283 fontes e diff check PASS.
@@ -387,6 +431,7 @@ Ensaio do modelo (Ollama local já iniciado e modelo instalado; não despacha fe
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases full --compact --identity --ctx 8192 --timeout 150 --output reports/speed/compact-full-1.5b.json
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases arithmetic_full extract_full ideas_full reminders_full --identity --ctx 16384 --threads 8 --repeat 2 --timeout 120 --target-seconds 30 --output reports/speed/varied-full-1.5b-ctx16k-threads8.json
 .\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:1.5b --ctx 8192 --threads 8 --cases arithmetic_full ideas_full reminders_full --timeout 90 --target-seconds 30 --output reports/speed/progressive-tools-1.5b.json
+.\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:1.5b --ctx 8192 --threads 8 --cases arithmetic_full extract_full ideas_full reminders_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-distinct-prefix-1.5b.json
 .\.venv\Scripts\python.exe -B -W error::ResourceWarning -m unittest tests.test_speed_progressive_benchmark -q
 ```
 
