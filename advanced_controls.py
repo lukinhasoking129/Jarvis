@@ -299,12 +299,14 @@ class AdvancedControlsPanel:
     def _profile_tab(self, tab):
         self._label(tab, "Perfil não secreto para a próxima sessão. Sem busca de modelos, download, teste de rede ou fallback automático. Chave: somente nome de variável de ambiente, nunca o valor.")
         self.presets = provider_presets()
-        self.profile_preset = self._var("ollama")
-        self.profile_url = self._var(self.presets["ollama"]["base_url"])
-        self.profile_model = self._var()
-        self.profile_env = self._var()
-        self.profile_cloud = self._var(False, boolean=True)
-        self.profile_native = self._var(True, boolean=True)
+        selected = getattr(self.app, "model_profile", None)
+        selected = validate_profile(selected) if selected is not None else {}
+        self.profile_preset = self._var(selected.get("preset", "ollama"))
+        self.profile_url = self._var(selected.get("base_url", self.presets["ollama"]["base_url"]))
+        self.profile_model = self._var(selected.get("model", ""))
+        self.profile_env = self._var(selected.get("api_key_env", ""))
+        self.profile_cloud = self._var(selected.get("allow_cloud", False), boolean=True)
+        self.profile_native = self._var(selected.get("native_api", True), boolean=True)
         for title, variable in (("Provedor", self.profile_preset), ("Modelo (nome explícito)", self.profile_model),
                                 ("URL base", self.profile_url), ("Referência ENV da chave (opcional)", self.profile_env)):
             ttk.Label(tab, text=title).pack(anchor="w")
@@ -333,7 +335,15 @@ class AdvancedControlsPanel:
         callback = getattr(self.app, "apply_model_profile", None)
         if not callable(callback):
             raise ValueError("Persistência do perfil não configurada.")
-        profile = validate_profile({"preset": self.profile_preset.get(), "base_url": self.profile_url.get().strip(),
+        # The dialog edits connection fields only. Preserve validated resource
+        # tuning instead of silently resetting context/threads/tokens on save.
+        selected = getattr(self.app, "model_profile", None)
+        selected = validate_profile(selected) if selected is not None else {}
+        resources = {key: selected[key] for key in (
+            "num_ctx", "num_thread", "num_gpu", "max_tokens", "temperature",
+            "top_p", "timeout", "keep_alive") if key in selected}
+        profile = validate_profile({**resources,
+            "preset": self.profile_preset.get(), "base_url": self.profile_url.get().strip(),
             "model": self.profile_model.get().strip(), "api_key_env": self.profile_env.get().strip(),
             "native_api": self.profile_native.get(), "allow_cloud": self.profile_cloud.get()})
         if not self._confirm("Salvar/aplicar perfil de modelo?", profile["state_label"] + "\n" +

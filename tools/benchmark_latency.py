@@ -1,0 +1,141 @@
+r"""Synthetic loopback model benchmark; never dispatches tools or reads user data.
+
+Usage: .venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:7b --cases text focused full
+Reports contain only synthetic prompts/output and provider timing metrics.
+"""
+from __future__ import annotations
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def assess_decision(message, tools, expected=None):
+    """Check this synthetic task, not merely permissive schema acceptance.
+
+    The host permits unspecified properties in some legacy declarations. They
+    must not make an invented argument a successful model-quality benchmark.
+    This never executes a tool or changes the host's validation policy.
+    """
+    calls = message.tool_calls or []
+    if expected is None:
+        passed = message.text.strip().strip('.!') == 'OK' and not calls
+        return passed, 'ok' if passed else 'expected_only_OK'
+    if len(calls) != 1 or calls[0].get('name') != expected:
+        return False, 'expected_one_' + expected
+    arguments = calls[0].get('args')
+    if not isinstance(arguments, dict):
+        return False, 'arguments_not_object'
+    declaration = next((tool for tool in tools if tool['name'] == expected), None)
+    if declaration is None:
+        return False, 'tool_not_declared'
+    schema = declaration['parameters']
+    if set(arguments) - set(schema.get('properties', {})):
+        return False, 'undeclared_argument'
+    from session_policy import validate_arguments
+    try:
+        validate_arguments(arguments, schema)
+    except (TypeError, ValueError):
+        return False, 'invalid_schema_arguments'
+    # The fixture asks for ALL pending tasks, not completed tasks or a filter.
+    if expected == 'listar_tarefas' and (
+            arguments.get('status', 'pendentes') != 'pendentes' or
+            arguments.get('prioridade', 'todas') != 'todas' or arguments.get('tag', '') != ''):
+        return False, 'wrong_pending_tasks_filter'
+    return True, 'ok'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--models', nargs='+', default=['qwen2.5:7b'])
+    parser.add_argument('--cases', nargs='+', default=['text', 'focused', 'full'])
+    parser.add_argument('--ctx', type=int, default=4096)
+    parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--compact', action='store_true', help='Use candidate compact wording; policies remain.')
+    parser.add_argument('--identity', action='store_true', help='Include the actual host runtime identity snapshot.')
+    parser.add_argument('--repeat', type=int, default=1)
+    parser.add_argument('--timeout', type=float, default=90)
+    parser.add_argument('--output', default='reports/speed/baseline.json')
+    args = parser.parse_args()
+    output = ROOT / args.output
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='jarvis-speed-') as temporary:
+        home = Path(temporary)
+        env = {key: str(home) for key in ('HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'JARVIS_DATA_DIR')}
+        with patch.dict(os.environ, env), patch.object(Path, 'home', return_value=home):
+            from tests.test_capability_tools import CapabilityRouteTests
+            from local_providers.llm_openai import OllamaLLM
+            from local_providers.base import Msg
+            from system_prompts import get_system_prompt, LOCAL_LANGUAGE_POLICY
+            import httpx
+            fixture = CapabilityRouteTests('test_actual_declarations_all_survive_host_64_tool_40000_char_budget')
+            fixture.setUp()
+            try:
+                all_tools = fixture.tools
+                rows = []
+                data = {'scope': 'Synthetic HTTP model decisions only; no tools dispatched, no personal data, no audio.',
+                        'context': args.ctx, 'threads': args.threads, 'compact': args.compact,
+                        'identity': args.identity, 'rows': rows}
+                with httpx.Client(base_url='http://127.0.0.1:11434', trust_env=False,
+                                  timeout=args.timeout, follow_redirects=False) as client:
+                    for model in args.models:
+                        provider = OllamaLLM({'model': model, 'native_api': True,
+                            'num_ctx': args.ctx, 'num_thread': args.threads, 'num_gpu': 0,
+                            'keep_alive': '10m'})
+                        for repeat in range(args.repeat):
+                            for case in args.cases:
+                                text = 'Responda apenas: OK'
+                                tools = []
+                                expected = None
+                                if case != 'text':
+                                    text = 'Mostre minhas tarefas pendentes.'
+                                    expected = 'listar_tarefas'
+                                    tools = all_tools if case == 'full' else [t for t in all_tools if t['name'] == expected]
+                                composer = get_system_prompt
+                                if args.compact:
+                                    from system_prompts import get_compact_system_prompt
+                                    composer = get_compact_system_prompt
+                                prompt = composer(memory_enabled=True, web_enabled=case == 'full', tools=tools)
+                                if args.identity:
+                                    from runtime_identity import build_runtime_identity
+                                    prompt = build_runtime_identity(
+                                        provider={'id': 'llm:ollama', 'native_api': True, 'allow_cloud': False},
+                                        model=model, tools=tools,
+                                        voice={'stt': 'Whisper CPU', 'tts': 'Piper instalado ou texto'},
+                                        privacy_domain='local', limits={'max_tools': 64, 'max_tool_calls': 8}) + '\n\n' + prompt
+                                payload = provider._build_payload([Msg(role='system', text=prompt),
+                                    Msg(role='system', text=LOCAL_LANGUAGE_POLICY), Msg(role='user', text=text)],
+                                    tools, temperature=0, max_tokens=96, stream=False)
+                                row = {'model': model, 'case': case, 'repeat': repeat, 'tools': len(tools),
+                                       'system_chars': len(prompt), 'payload_chars': len(json.dumps(payload, ensure_ascii=False))}
+                                started = time.perf_counter()
+                                try:
+                                    response = client.post('/api/chat', json=payload)
+                                    response.raise_for_status()
+                                    raw = response.json()
+                                    message = provider._decode_message(raw['message'])
+                                    calls = message.tool_calls or []
+                                    row.update({k: raw.get(k) for k in ('done_reason', 'prompt_eval_count',
+                                        'prompt_eval_duration', 'eval_count', 'eval_duration', 'load_duration')})
+                                    row.update(text=message.text, calls=calls)
+                                    row['quality_pass'], row['quality_reason'] = assess_decision(message, tools, expected)
+                                except Exception as exc:
+                                    row.update(error=type(exc).__name__ + ': ' + str(exc), quality_pass=False)
+                                row['seconds'] = round(time.perf_counter() - started, 3)
+                                rows.append(row)
+                                output.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
+                                print(json.dumps(row, ensure_ascii=False), flush=True)
+            finally:
+                fixture.doCleanups()
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

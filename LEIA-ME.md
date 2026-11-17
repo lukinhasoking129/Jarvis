@@ -10,6 +10,15 @@ com Tcl/Tk e Node.js LTS; execute [1_INSTALAR.bat](<1_INSTALAR.bat>) e depois
 [6_INSTALAR_DESKTOP.bat](<6_INSTALAR_DESKTOP.bat>); abra [2_INICIAR.bat](<2_INICIAR.bat>).
 O diagnóstico sem abrir o app é [5_DIAGNOSTICO.bat](<5_DIAGNOSTICO.bat>).
 
+## Velocidade — etapa 2 (17/11/2026)
+
+Quatro consultas pessoais simples têm caminho local determinístico, mantendo o
+mesmo despachante e suas permissões. No benchmark temporário populado, a mediana
+foi 28,2 ms; isso não inclui GUI nem voz. A geração geral com todas as ferramentas
+continua lenta e nenhum modelo menor foi aplicado ao perfil pessoal. Veja
+[o relatório de velocidade e seus limites](<VELOCIDADE.md>) antes de interpretar
+os números como melhoria global.
+
 **Histórico de recursos — atualização de 13/11/2026:** o pipeline local oferece organização pessoal,
 lembretes, ideias, rotinas, busca e Git autorizado. Resumos e programação usam
 o modelo selecionado na conversa. Experimentos e evidências antigas estão em

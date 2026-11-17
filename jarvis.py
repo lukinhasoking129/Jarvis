@@ -688,36 +688,13 @@ class App:
             self.wake.stop()
 
     def _start_background_warmup(self):
-        """Pré-aquece o modelo Ollama em background para acelerar o primeiro uso.
-        Executa apenas se o modo autônomo estiver ativo ou se houver modelo configurado.
+        """Compatibility hook: opening the UI must not discover or warm a model.
+
+        The explicitly started local runtime warms its frozen selected provider
+        with the validated resource/transport settings. An automatic second
+        warmup could load a different model and compete for this CPU's memory.
         """
-        import threading
-        def warmup():
-            try:
-                import httpx
-                # Verifica se Ollama está rodando
-                resp = httpx.get("http://localhost:11434/api/tags", timeout=3.0)
-                if resp.status_code == 200:
-                    models = resp.json().get("models", [])
-                    model_names = [m.get("name", "") for m in models]
-                    # Procura pelo modelo qwen2.5:7b ou similar
-                    target_model = None
-                    for name in model_names:
-                        if "qwen2.5:7b" in name or "qwen" in name.lower():
-                            target_model = name
-                            break
-                    if target_model:
-                        # Faz uma requisição mínima para aquecer o modelo (keep_alive=24h mantém carregado)
-                        httpx.post(
-                            "http://localhost:11434/api/generate",
-                            json={"model": target_model, "prompt": " ", "keep_alive": "24h", "stream": False},
-                            timeout=30.0
-                        )
-                        self.root.after(0, lambda: self.status.set("Modelo local aquecido e pronto."))
-            except Exception:
-                # Falha silenciosa - o modelo será carregado na primeira vez que for usado
-                pass
-        threading.Thread(target=warmup, daemon=True).start()
+        return None
 
     def append(self, who, text):
         from central_web_host import remember
@@ -1796,6 +1773,12 @@ class App:
         # Bind AFTER the new assistant exists: first start and restart use the
         # current session's evidence, turn id, retrieval and web budgets.
         engine_config = get_autonomous_engine_config(self._pipeline_context_for_turn)
+        # Only local Portuguese presentation opts into deterministic read receipts;
+        # remote profiles and custom-language sessions keep the normal model path.
+        language = str(getattr(self, 'profile', {}).get('idioma', 'Português do Brasil'))
+        engine_config['personal_read_shortcuts'] = (not remote_model and
+            language.casefold() in {'português do brasil', 'português brasileiro', 'pt-br'})
+        engine_config['max_turn_tokens'] = llm_config.get('max_tokens', 256)
         
         from voice_integration import VoiceSessionPolicy
         self._voice_session = VoiceSessionPolicy(

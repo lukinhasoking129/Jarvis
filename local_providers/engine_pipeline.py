@@ -165,6 +165,10 @@ class PipelineEngine(BaseEngine):
                 not callable(self.transcript_filter) or inspect.iscoroutinefunction(self.transcript_filter)):
             raise ValueError("transcript_filter deve ser callable síncrono (text) -> bool")
 
+        # Host opt-in only; never infer permission from a matched text command.
+        self.personal_read_shortcuts = config.get("personal_read_shortcuts", False)
+        if type(self.personal_read_shortcuts) is not bool:
+            raise ValueError("personal_read_shortcuts deve ser bool")
         self.acceptance_ack = config.get("acceptance_ack")
         if self.acceptance_ack is not None and (
                 not callable(self.acceptance_ack) or inspect.iscoroutinefunction(self.acceptance_ack)):
@@ -406,8 +410,13 @@ class PipelineEngine(BaseEngine):
         marker = "\n[Texto truncado pelo limite local.]"
         return text if len(text) <= limit else (text[:max(0, limit - len(marker))] + marker)[:limit]
 
-    def _tool_results(self, calls: list[dict], results: list[dict]) -> list[dict]:
-        """Match every response exactly once; missing results are explicit errors."""
+    def _tool_results(self, calls: list[dict], results: list[dict], *,
+                      truncate: bool = True) -> list[dict]:
+        """Match results once; only model-facing transcripts need serialization.
+
+        Deterministic read presentation uses the matched raw receipt and its own
+        bounded primitive-only formatter, not a JSON string clipped for the LLM.
+        """
         remaining = list(results or [])
         normalized = []
         for call in calls:
@@ -420,13 +429,14 @@ class PipelineEngine(BaseEngine):
                               if not result.get("id") and not result.get("name")), None)
             result = (remaining.pop(match).get("result", {}) if match is not None else
                       {"error": "Ferramenta não retornou resultado; execução não confirmada."})
-            serialized = json.dumps(result, ensure_ascii=False, default=str)
-            if len(serialized) > self.max_tool_result_chars:
-                result = "[Resultado truncado] " + serialized[:self.max_tool_result_chars]
-                # Bound JSON-escaped strings as well, not merely their raw length.
-                while len(json.dumps(result, ensure_ascii=False)) > self.max_tool_result_chars and result:
-                    excess = len(json.dumps(result, ensure_ascii=False)) - self.max_tool_result_chars
-                    result = result[:-max(1, excess)]
+            if truncate:
+                serialized = json.dumps(result, ensure_ascii=False, default=str)
+                if len(serialized) > self.max_tool_result_chars:
+                    result = "[Resultado truncado] " + serialized[:self.max_tool_result_chars]
+                    # Bound JSON-escaped strings as well, not merely their raw length.
+                    while len(json.dumps(result, ensure_ascii=False)) > self.max_tool_result_chars and result:
+                        excess = len(json.dumps(result, ensure_ascii=False)) - self.max_tool_result_chars
+                        result = result[:-max(1, excess)]
             item = {"name": call["name"], "result": result}
             if call.get("id"):
                 item["id"] = call["id"]
@@ -479,6 +489,9 @@ class PipelineEngine(BaseEngine):
             max_args_chars=self.max_tool_args_chars,
             max_batch_chars=max(1, self.max_tool_calls) * self.max_tool_args_chars)
         context = TurnContext(session.session_id, uuid.uuid4().hex, user_text=text)
+        shortcut = await self._personal_read(session, text, policy, context, turn)
+        if shortcut is not None:
+            return shortcut
         await self._acknowledge_acceptance(session, text)
         rounds = 0
         while True:
@@ -545,6 +558,44 @@ class PipelineEngine(BaseEngine):
             if not session._running or session._turn_cancelled:
                 raise asyncio.CancelledError()
             turn.extend([response, Msg(role="tool", tool_results=self._tool_results(calls, results))])
+
+    async def _personal_read(self, session, text, policy, context, turn):
+        """Strict local read receipt through the SAME preflight/host callback.
+
+        No model, retry, permission grant or synthesized success. Keep the real
+        call/result transcript so later turns still see the data as tool output.
+        """
+        if not self.personal_read_shortcuts or turn[0].images:
+            return None
+        from speed_policy import match_personal_read, format_personal_read
+        call = match_personal_read(text)
+        if call is None:
+            return None
+        call = {**call, "id": "read_" + uuid.uuid4().hex}
+        batch = policy.preflight_batch([call], context)
+        if (not batch.allowed or self.max_tool_rounds < 1 or
+                session.on_tool_call is None or session._handle is None or
+                session._handle.on_tool_call is None):
+            return None
+        if not session._running or session._turn_cancelled:
+            raise asyncio.CancelledError()
+        started = perf_counter()
+        self._stage(session, "personal_read", "started", started=started)
+        results = await session.on_tool_call([call])
+        if not session._running or session._turn_cancelled:
+            raise asyncio.CancelledError()
+        # Read presentation must see the receipt structure even when the model
+        # transcript budget would convert a large successful result into a string.
+        receipt = self._tool_results([call], results, truncate=False)[0]["result"]
+        normalized = self._tool_results([call], results)
+        final = Msg(role="model", text=self._clip_text(
+            format_personal_read({"name": call["name"], "args": call["args"]}, receipt),
+            self.max_response_chars),
+            meta={"personal_read_shortcut": True})
+        turn.extend([Msg(role="model", tool_calls=[call]),
+                     Msg(role="tool", tool_results=normalized), final])
+        self._stage(session, "personal_read", "completed", started=started)
+        return turn, final
 
     async def _acknowledge_acceptance(self, session: PipelineSession, text: str) -> None:
         """Optional host-selected receipt, not a final answer/history/tool claim.

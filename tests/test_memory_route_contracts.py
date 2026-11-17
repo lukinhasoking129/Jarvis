@@ -233,6 +233,8 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             cfg = runtimes[-1].config
             self.assertEqual(cfg.llm_config["num_ctx"], 4096)
             self.assertEqual(cfg.llm_config["keep_alive"], "24h")
+            self.assertTrue(cfg.engine_config["personal_read_shortcuts"])
+            self.assertEqual(cfg.engine_config["max_turn_tokens"], cfg.llm_config["max_tokens"])
             cfg.engine_config["context_provider"]("Prefiro respostas curtas.")
             first_turn = first.turn_id
             self.assertEqual(first.user_text, "Prefiro respostas curtas.")
@@ -246,6 +248,18 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(current.session_id, first.session_id)
             self.assertIn("aprovados automaticamente", runtimes[-1].prompt)
             thread_factory.return_value.start.assert_called()
+            app.profile["idioma"] = "English"
+            app.start_local_pipeline()
+            self.assertFalse(runtimes[-1].config.engine_config["personal_read_shortcuts"])
+            # A remote profile must never opt into local literal Portuguese reads.
+            app.profile["idioma"] = "Português do Brasil"
+            app.model_profile = {**app.model_profile, "allow_cloud": True}
+            app.root = Mock()
+            with patch("app_advanced.runtime_llm_config", return_value=("llm:remote", {
+                    "max_tokens": 123})), patch("jarvis.messagebox.askyesno", return_value=True):
+                app.start_local_pipeline()
+            self.assertFalse(runtimes[-1].config.engine_config["personal_read_shortcuts"])
+            self.assertEqual(runtimes[-1].config.engine_config["max_turn_tokens"], 123)
 
 
 if __name__ == "__main__":
