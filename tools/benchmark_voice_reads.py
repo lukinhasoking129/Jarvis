@@ -34,6 +34,38 @@ COMMANDS = (
     ('Mostre minhas rotinas.', 'listar_rotinas', 'Rotina sintética'),
 )
 
+LIST_COMMANDS = (
+    ('Liste minhas tarefas', 'listar_tarefas', 'Tarefa sintética'),
+    ('Liste meus lembretes', 'listar_lembretes', 'Lembrete sintético'),
+    ('Liste minhas ideias', 'listar_ideias', 'Ideia sintética'),
+    ('Liste minhas rotinas', 'listar_rotinas', 'Rotina sintética'),
+)
+
+
+def verify_input_manifest(directory, texts):
+    """Never relabel cached audio with a different command or unknown provenance."""
+    path = directory / 'manifest.json'
+    expected = list(texts)
+    if not path.exists():
+        if any(directory.glob('input-*.wav')):
+            raise ValueError('Cached WAVs require manifest.json; use a new synthetic input directory')
+        path.write_text(json.dumps({'texts': expected}, ensure_ascii=False, indent=2), encoding='utf-8')
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if data.get('texts') != expected:
+        raise ValueError('Cached WAV command manifest does not match selected command set')
+    return data
+
+
+def record_input_hash(directory, manifest, path, data, *, generated):
+    digest = hashlib.sha256(data).hexdigest()
+    hashes = manifest.setdefault('sha256', {})
+    if not generated and hashes.get(path.name) != digest:
+        raise ValueError('Cached WAV hash missing or changed; use a new synthetic input directory')
+    hashes[path.name] = digest
+    (directory / 'manifest.json').write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+    return digest
+
 
 def wav_info(data):
     import numpy as np
@@ -67,13 +99,17 @@ def network_guard(event, args):
     raise RuntimeError('Non-loopback networking forbidden in synthetic voice benchmark')
 
 
-async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir=None):
+async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir=None,
+                  cpu_threads=2, command_set='mostre'):
     from autonomous_mode import get_autonomous_engine_config
     from local_providers.engine_pipeline import PipelineEngine
     from local_providers.stt_whisper import WhisperSTT
     from local_providers.tts_piper import PiperTTS
     from speed_policy import match_personal_read
 
+    commands = {'mostre': COMMANDS, 'liste': LIST_COMMANDS}[command_set]
+    if type(cpu_threads) is not int or not 1 <= cpu_threads <= 8:
+        raise ValueError('cpu_threads must be an integer between 1 and 8')
     app = fixture.app
     due = (dt.datetime.now() + dt.timedelta(days=1)).isoformat(timespec='seconds')
     for kind, title in zip(('tarefa', 'lembrete', 'ideia', 'rotina'), (row[2] for row in COMMANDS)):
@@ -88,7 +124,7 @@ async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir
     llm = SimpleNamespace(chat=AsyncMock(side_effect=RuntimeError('LLM inference forbidden')),
                           shutdown=AsyncMock())
     stt = WhisperSTT({'model_size': str(stt_model), 'language': 'pt', 'device': 'cpu',
-                      'compute_type': 'int8', 'cpu_threads': 2, 'num_workers': 1,
+                      'compute_type': 'int8', 'cpu_threads': cpu_threads, 'num_workers': 1,
                       'beam_size': beam_size, 'vad_filter': vad_filter})
     tts = PiperTTS({'model_dir': str(ROOT / 'piper_models'), 'voice': 'pt_BR-faber-medium'})
     engine.set_components(llm=llm, stt=stt, tts=tts)
@@ -112,13 +148,16 @@ async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir
 
         handle.on_response, handle.on_audio = response, audio
         with tempfile.TemporaryDirectory(prefix='jarvis-synthetic-wav-') as directory:
-            for index, (text, expected, marker) in enumerate(COMMANDS):
-                path = (input_dir or Path(directory)) / f'input-{index}.wav'
+            inputs = input_dir or Path(directory)
+            manifest = verify_input_manifest(inputs, [row[0] for row in commands])
+            for index, (text, expected, marker) in enumerate(commands):
+                path = inputs / f'input-{index}.wav'
                 preparation = time.perf_counter()
-                if not path.exists():
+                generated = not path.exists()
+                if generated:
                     await tts.speak(text, path)
                 data = path.read_bytes()
-                input_hashes.append(hashlib.sha256(data).hexdigest())
+                input_hashes.append(record_input_hash(inputs, manifest, path, data, generated=generated))
                 input_info = wav_info(data)
                 preparation = time.perf_counter() - preparation
                 response_times.clear()
@@ -156,7 +195,8 @@ async def measure(fixture, stt_model, *, beam_size=5, vad_filter=True, input_dir
                 'real_stt': True, 'real_tts': True, 'real_llm': False, 'hardware_audio_tested': False,
                 'startup_seconds': round(startup, 6), 'records_per_kind': 1,
                 'stt_options': {'beam_size': beam_size, 'vad_filter': vad_filter,
-                                'cpu_threads': 2, 'compute_type': 'int8'},
+                                'cpu_threads': cpu_threads, 'compute_type': 'int8'},
+                'command_set': command_set, 'stt_model_path': str(stt_model),
                 'input_wav_sha256': input_hashes,
                 'threshold_first_answer_wav_seconds': 5, 'llm_chat_calls': llm.chat.await_count,
                 'pass': all(row['pass_threshold'] for row in rows) and llm.chat.await_count == 0,
@@ -174,6 +214,8 @@ def main():
     parser.add_argument('--output', default='reports/speed/voice-personal-reads.json')
     parser.add_argument('--beam-size', type=int, choices=range(1, 11), default=5)
     parser.add_argument('--no-vad', action='store_true')
+    parser.add_argument('--cpu-threads', type=int, choices=range(1, 9), default=2)
+    parser.add_argument('--command-set', choices=('mostre', 'liste'), default='mostre')
     parser.add_argument('--input-dir', type=Path,
                         help='Reuse/save only four synthetic input-N.wav files for paired tests')
     args = parser.parse_args()
@@ -199,7 +241,8 @@ def main():
             fixture.setUp()
             try:
                 result = asyncio.run(measure(fixture, model, beam_size=args.beam_size,
-                                             vad_filter=not args.no_vad, input_dir=input_dir))
+                                             vad_filter=not args.no_vad, input_dir=input_dir,
+                                             cpu_threads=args.cpu_threads, command_set=args.command_set))
             except Exception as exc:
                 result['error'] = type(exc).__name__ + ': ' + str(exc)
             finally:

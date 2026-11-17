@@ -1,10 +1,15 @@
 """Offline contracts for the synthetic-voice measurement utility, not STT accuracy."""
 import io
+import json
+from pathlib import Path
+import tempfile
 import socket
 import unittest
 import wave
 
-from tools.benchmark_voice_reads import network_guard, wav_info
+from tools.benchmark_voice_reads import (
+    COMMANDS, LIST_COMMANDS, network_guard, record_input_hash, verify_input_manifest, wav_info,
+)
 
 
 class VoiceBenchmarkTests(unittest.TestCase):
@@ -39,6 +44,42 @@ class VoiceBenchmarkTests(unittest.TestCase):
         network_guard('socket.getaddrinfo', (b'localhost',))
         with self.assertRaises(RuntimeError):
             network_guard('socket.getaddrinfo', (b'example.com',))
+
+    def test_command_sets_map_only_to_the_same_four_read_tools(self):
+        from speed_policy import match_personal_read
+        for commands in (COMMANDS, LIST_COMMANDS):
+            self.assertEqual(len(commands), 4)
+            for text, tool, marker in commands:
+                self.assertEqual(match_personal_read(text)['name'], tool)
+                self.assertTrue(marker)
+
+    def test_cached_audio_cannot_be_relabelled_as_other_commands(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            texts = [row[0] for row in COMMANDS]
+            manifest = verify_input_manifest(directory, texts)
+            self.assertEqual(manifest['texts'], texts)
+            self.assertEqual(verify_input_manifest(directory, texts), manifest)
+            with self.assertRaisesRegex(ValueError, 'does not match'):
+                verify_input_manifest(directory, [row[0] for row in LIST_COMMANDS])
+
+    def test_legacy_audio_without_manifest_is_not_claimed_as_synthetic_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory / 'input-0.wav').write_bytes(b'unknown')
+            with self.assertRaisesRegex(ValueError, 'require manifest'):
+                verify_input_manifest(directory, ['command'])
+
+    def test_cached_audio_hash_must_match_recorded_generation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            manifest = verify_input_manifest(directory, ['command'])
+            path = directory / 'input-0.wav'
+            digest = record_input_hash(directory, manifest, path, b'synthetic', generated=True)
+            self.assertEqual(record_input_hash(directory, manifest, path, b'synthetic', generated=False), digest)
+            with self.assertRaisesRegex(ValueError, 'hash missing or changed'):
+                record_input_hash(directory, manifest, path, b'changed', generated=False)
+            self.assertEqual(json.loads((directory / 'manifest.json').read_text())['sha256'][path.name], digest)
 
     def test_unrelated_audit_events_are_not_network_attempts(self):
         network_guard('open', ('source.py', 'r', 0))

@@ -136,6 +136,29 @@ como “Mostre meus lembretes ativos” → “Mostrem os limites ativos” e �
 “oceanas”. O reconhecimento estrito recusou esses pedidos: não se adicionou fuzzy
 matching para ocultar erro semântico. Nenhum desses ajustes foi aplicado ao perfil.
 
+Ensaio adicional com frases `Liste minhas tarefas`, `Liste meus lembretes`,
+`Liste minhas ideias` e `Liste minhas rotinas`, beam 5/VAD ligado, no mesmo snapshot
+Whisper base. Os quatro WAVs foram reutilizados com hashes idênticos entre as passagens:
+
+| Threads CPU | Comandos corretos | STT por áudio | Critério funcional + latência |
+|---|---:|---|---|
+| 2 | 0/4 | 4,273–5,426 s | FAIL |
+| 4 | 0/4 | 2,285–3,430 s | FAIL |
+
+Fontes: [Liste com duas threads](<reports/speed/voice-liste-threads2.json>) e
+[Liste com quatro threads](<reports/speed/voice-liste-threads4.json>). Houve transcrições
+como “Estima em estarefas” e “Estima os limpeitos”. A menor latência observada com
+quatro threads não corrige a qualidade; a ordem fixa e apenas quatro amostras não
+isolam causalmente o efeito das threads. Não se aplicou essa configuração ao App.
+Somente o modelo Whisper base estava presente no cache inspecionado nesta rodada;
+não foram baixados modelos de voz adicionais.
+
+O benchmark agora aceita `--command-set mostre|liste` e `--cpu-threads 1..8`, sem
+mudar padrões do aplicativo. Para reutilizar áudios, exige um manifesto dos comandos
+e hashes por WAV: recusa comandos divergentes, WAVs alterados ou cache legado sem
+manifesto. Use um novo diretório para regenerar o cache legado; não se deve criar
+um manifesto retrospectivo para alegar proveniência não registrada.
+
 A resposta WAV recebida pelo callback não comprova reprodução no alto-falante.
 Voz sintética limpa, da mesma voz de TTS, também não comprova acurácia com sotaques,
 ruído ou microfone. O critério de voz e a homologação geral continuam abertos.
@@ -210,6 +233,10 @@ Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 - 236 contratos novamente PASS, 0 skips, 34,935 s no harness (33,643 s no unittest);
   fontes de produção iguais antes/depois. Guarda de versionamento: 281 fontes PASS.
 
+- Proveniência e comparação de threads: 41 testes direcionados PASS em 0,839 s,
+  incluindo nove contratos do benchmark de voz (com recusa de manifesto/hash
+  divergentes). Nenhum arquivo de produção do App foi alterado nessa rodada.
+
 Os conjuntos têm testes em comum: **não somar como testes distintos**.
 Não representam suíte global, conformidade do LLM, GUI com modelo real ou áudio físico.
 
@@ -235,8 +262,10 @@ modelos nem aplica configurações). Substitua o caminho de exemplo por seu snap
 
 ```powershell
 $model = 'C:\cache\faster-whisper-base\snapshot'
-.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs --output reports/speed/voice-paired-default.json
-.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs --beam-size 1 --no-vad --output reports/speed/voice-paired-fast.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs-v2 --output reports/speed/voice-paired-default-v2.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs-v2 --beam-size 1 --no-vad --output reports/speed/voice-paired-fast-v2.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --command-set liste --cpu-threads 2 --input-dir reports/speed/voice-liste-paired --output reports/speed/voice-liste-threads2.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --command-set liste --cpu-threads 4 --input-dir reports/speed/voice-liste-paired --output reports/speed/voice-liste-threads4.json
 ```
 
 Exit code 1 nesses ensaios de voz significa critério reprovado (como nos resultados
