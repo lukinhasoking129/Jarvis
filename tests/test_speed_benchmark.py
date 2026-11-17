@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 import unittest
 
-from tools.benchmark_latency import assess_decision
+from tools.benchmark_latency import EXTRA_CASES, assess_case, assess_decision
 
 
 TOOLS = [{"name": "listar_tarefas", "parameters": {
@@ -50,6 +50,104 @@ class SpeedBenchmarkTests(unittest.TestCase):
             self.assertFalse(assess_decision(msg, TOOLS, "listar_tarefas")[0])
         self.assertEqual(assess_decision(message(), [], "listar_tarefas"),
                          (False, "tool_not_declared"))
+
+    def test_general_cases_require_exact_answers_and_no_tools(self):
+        for case, answer in (('arithmetic_full', '42'), ('extract_full', '{"projeto": "Aurora"}')):
+            self.assertTrue(assess_case(message(calls=[], text=answer), TOOLS, case)[0])
+            self.assertFalse(assess_case(message(calls=[], text='OK'), TOOLS, case)[0])
+            self.assertFalse(assess_case(message(text=answer), TOOLS, case)[0])
+        self.assertFalse(assess_case(message(calls=[], text='```json\n{"projeto":"Aurora"}\n```'),
+                                     TOOLS, 'extract_full')[0])
+
+    def test_extra_read_cases_reject_wrong_filters_and_arguments(self):
+        tools = [
+            {'name': 'listar_ideias', 'parameters': {'type': 'OBJECT', 'properties': {}}},
+            {'name': 'listar_lembretes', 'parameters': {'type': 'OBJECT', 'properties': {
+                'apenas_ativos': {'type': 'BOOLEAN'}}}},
+        ]
+        self.assertTrue(assess_case(message(name='listar_ideias'), tools, 'ideas_full')[0])
+        self.assertFalse(assess_case(message({'categoria': 'x'}, name='listar_ideias'), tools, 'ideas_full')[0])
+        for args in ({}, {'apenas_ativos': True}):
+            self.assertTrue(assess_case(message(args, name='listar_lembretes'), tools, 'reminders_full')[0])
+        self.assertFalse(assess_case(message({'apenas_ativos': False}, name='listar_lembretes'),
+                                     tools, 'reminders_full')[0])
+        self.assertEqual(len(EXTRA_CASES), 4)
+
+    def test_client_timeout_stops_before_scheduling_remaining_requests(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        import httpx
+        from tools.benchmark_latency import main
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.json'
+            client = Mock()
+            client.post.side_effect = httpx.ReadTimeout('synthetic timeout')
+            with patch('sys.argv', ['benchmark', '--models', 'synthetic', '--cases',
+                                    'arithmetic_full', 'ideas_full', '--repeat', '2',
+                                    '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            self.assertEqual(client.post.call_count, 1)
+            self.assertEqual(len(report['rows']), 1)
+            self.assertEqual(report['rows'][0]['tools'], 48)
+            self.assertFalse(report['rows'][0]['pass_threshold'])
+            self.assertFalse(report['pass'])
+            self.assertTrue(report['stopped_after_timeout'])
+            self.assertEqual(report['target_seconds'], 30)
+            self.assertEqual(report['planned_cases'], ['arithmetic_full', 'ideas_full'])
+            self.assertEqual(report['planned_repeat'], 2)
+
+    def test_completed_varied_report_requires_all_quality_and_latency_passes(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        from tools.benchmark_latency import main
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.json'
+            response = Mock()
+            response.json.return_value = {'message': {'role': 'assistant', 'content': '42'}}
+            client = Mock()
+            client.post.return_value = response
+            from tests.test_capability_tools import CapabilityRouteTests
+            original_setup = CapabilityRouteTests.setUp
+            fixtures = []
+
+            def capture_setup(fixture):
+                original_setup(fixture)
+                fixtures.append(fixture)
+
+            with patch.object(CapabilityRouteTests, 'setUp', capture_setup), \
+                    patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full', '--repeat', '2',
+                                    '--target-seconds', '30', '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            self.assertEqual(len(report['rows']), 2)
+            self.assertEqual(len(fixtures), 1)
+            self.assertFalse(fixtures[0].base.exists())
+            self.assertFalse(fixtures[0]._cleanups)
+            self.assertIsNone(fixtures[0]._asyncioRunner._loop)
+            self.assertTrue(report['pass'])
+            for row in report['rows']:
+                self.assertTrue(row['quality_pass'])
+                self.assertTrue(row['pass_threshold'])
+                self.assertEqual(row['tools'], 48)
+
+    def test_non_finite_or_non_positive_acceptance_limits_are_rejected(self):
+        from unittest.mock import patch
+        from tools.benchmark_latency import main
+        for flag, value in (('--target-seconds', 'nan'), ('--timeout', 'inf'),
+                            ('--target-seconds', '0'), ('--repeat', '0')):
+            with self.subTest(flag=flag, value=value), \
+                    patch('sys.argv', ['benchmark', flag, value]), patch('sys.stderr'), \
+                    self.assertRaises(SystemExit):
+                main()
 
     def test_text_only_requires_OK_without_calls(self):
         self.assertTrue(assess_decision(message(calls=[], text="OK"), TOOLS)[0])

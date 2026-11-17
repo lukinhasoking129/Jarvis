@@ -200,13 +200,30 @@ ruído ou microfone. O critério de voz e a homologação geral continuam aberto
 | Qwen2.5 1.5B, 8.192, 4 threads, compacto + identidade | Não ensaiado | Não ensaiado | Timeout 150,019 s |
 | Qwen2.5 1.5B, 4.096, 8 threads, compacto + identidade | 47,755 / 0,763 s; duas respostas OK | Não ensaiado | Não ensaiado |
 | Qwen2.5 1.5B, 16.384, 8 threads, compacto + identidade | Não ensaiado | Não ensaiado | Timeout 240,044 s; depois 30,597 s com argumento inventado: REPROVADO |
+| Qwen2.5 3B, 16.384, 8 threads, prompt normal + identidade | Não ensaiado | Não ensaiado | Timeouts 180,066 / 180,017 s; nenhum resultado recebido |
 
 Fontes: [7B](<reports/speed/baseline.json>),
 [1.5B](<reports/speed/small-15b.json>),
 [3B](<reports/speed/medium-3b.json>),
 [compacto com identidade](<reports/speed/compact-full-1.5b.json>),
 [texto com 8 threads](<reports/speed/compact-text-threads8.json>) e
-[inventário completo, contexto 16K e 8 threads](<reports/speed/full-threads8-ctx16k.json>).
+[inventário completo, contexto 16K e 8 threads](<reports/speed/full-threads8-ctx16k.json>) e
+[3B, prompt normal, identidade, contexto 16K e 8 threads](<reports/speed/full-3b-ctx16k-threads8.json>).
+
+Na rodada seguinte, o benchmark ganhou quatro tarefas com oráculos exatos:
+aritmética (`42`), extração JSON, consulta de ideias sem filtros e lembretes ativos.
+Todas mantêm o inventário completo; não despacham ferramentas. O limite foi definido
+antes da execução: **acerto e menos de 30 s por requisição**, incluindo carga e
+avaliação do prompt — não é SLA de um turno com execução e resposta final.
+
+O ensaio 1.5B/16K/8 threads, prompt normal + identidade, expirou na **primeira tarefa
+aritmética em 120,061 s**. Fonte: [tarefas variadas, execução interrompida](<reports/speed/varied-full-1.5b-ctx16k-threads8.json>).
+As demais tarefas e repetições **não foram executadas**; não se atribui resultado de
+qualidade a elas. O benchmark agora grava `pass_threshold`, limite e resultado
+agregado, e para após o primeiro timeout. Isso evita colocar novas requisições na
+fila de um worker que pode continuar ativo, mas não mata nem confirma término do
+trabalho nativo. O ensaio 3B acima ainda é anterior a essa proteção: a segunda
+passagem pode ter sofrido interferência do trabalho da primeira.
 
 Esses ensaios medem decisão HTTP sintética, não a execução da ferramenta e a resposta
 final. Uma chamada correta com uma ferramenta não comprova domínio de todas as
@@ -218,6 +235,7 @@ Limites de comparação: amostras pequenas; estado quente/cache e carga variáve
 timeout do cliente não encerra necessariamente o worker do Ollama. Os primeiros
 ensaios não incluíam a identidade adicional do host, logo tinham menos contexto que
 a sessão completa. Os ensaios rotulados `compacto + identidade` incluem ambos.
+Os novos ensaios `prompt normal + identidade` também incluem ambos.
 O contraste 47,755 / 0,763 s repete exatamente a mesma entrada: evidencia efeito
 forte de estado quente/cache, **não** respostas gerais abaixo de 1 segundo. Não
 isola a contribuição de 8 threads.
@@ -230,7 +248,7 @@ inventados e filtros diferentes de tarefas pendentes sem restrição. Relatório
 receberam `quality_revision=2` e preservam `legacy_quality_pass`; esse falso positivo
 agora está reprovado, sem alterar a política de execução do host.
 
-O inventário completo tem cerca de 31–32 mil caracteres de payload; não há aqui
+O inventário completo tem cerca de 31–35 mil caracteres de payload, conforme prompt/identidade; não há aqui
 certificação de que todo esse contexto foi retido pelo modelo de 4.096 tokens.
 Esses dados rejeitam os candidatos no cenário ensaiado, mas não isolam uma única
 causa nem substituem um benchmark estatístico controlado.
@@ -239,6 +257,14 @@ Os modelos 1.5B e 3B foram baixados para o Ollama para os testes. O 7B não foi 
 Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
+
+- Rodada de tarefas variadas: **64 testes direcionados PASS em 3,750 s**, guarda de
+  281 fontes e diff check aprovados. Inclui oráculos exatos, limite finito/positivo,
+  interrupção após timeout, recusa de execução incompleta como PASS e remoção efetiva
+  dos bancos temporários/fechamento do runner. Corrigido o cleanup manual da fixture
+  `IsolatedAsyncioTestCase`: sem runner, ela registrava erros de cleanup sem propagá-los.
+  Os 11 contratos do benchmark também passaram com ResourceWarning tratado como erro.
+  Nenhum provider, prompt em produção, perfil pessoal ou executor foi alterado nesta rodada.
 
 - 146 testes de velocidade, benchmark, idioma, perfil, transporte e identidade: PASS em 16,082 s.
 - 236 contratos offline de capacidades: PASS, 0 skips, 42,111 s no harness;
@@ -310,6 +336,7 @@ Ensaio do modelo (Ollama local já iniciado e modelo instalado; não despacha fe
 
 ```powershell
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases full --compact --identity --ctx 8192 --timeout 150 --output reports/speed/compact-full-1.5b.json
+.\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases arithmetic_full extract_full ideas_full reminders_full --identity --ctx 16384 --threads 8 --repeat 2 --timeout 120 --target-seconds 30 --output reports/speed/varied-full-1.5b-ctx16k-threads8.json
 ```
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente

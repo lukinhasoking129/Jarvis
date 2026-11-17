@@ -6,6 +6,7 @@ Reports contain only synthetic prompts/output and provider timing metrics.
 from __future__ import annotations
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -52,10 +53,50 @@ def assess_decision(message, tools, expected=None):
     return True, 'ok'
 
 
+# Each task has an exact oracle; these are HTTP decisions, not tool execution.
+EXTRA_CASES = {
+    'arithmetic_full': ('Quanto é 17 + 25? Responda somente o número.', None, '42'),
+    'extract_full': ('Do texto "Projeto: Aurora; prazo: sexta" extraia o nome do projeto. '
+                     'Responda somente JSON: {"projeto":"Aurora"}.', None, {'projeto': 'Aurora'}),
+    'ideas_full': ('Consulte e liste minhas ideias cadastradas.', 'listar_ideias', None),
+    'reminders_full': ('Consulte meus lembretes ativos.', 'listar_lembretes', None),
+}
+
+
+def assess_case(message, tools, case, expected=None):
+    if case not in EXTRA_CASES:
+        return assess_decision(message, tools, expected)
+    _, name, answer = EXTRA_CASES[case]
+    if name is None:
+        if message.tool_calls:
+            return False, 'unexpected_tool_call'
+        text = message.text.strip()
+        if isinstance(answer, dict):
+            try:
+                passed = json.loads(text) == answer
+            except (ValueError, TypeError):
+                passed = False
+        else:
+            passed = text == answer
+        return passed, 'ok' if passed else 'wrong_exact_answer'
+    passed, reason = assess_decision(message, tools, name)
+    if not passed:
+        return passed, reason
+    arguments = message.tool_calls[0]['args']
+    if name == 'listar_ideias' and arguments:
+        return False, 'unexpected_ideas_filter'
+    if name == 'listar_lembretes' and arguments.get('apenas_ativos', True) is not True:
+        return False, 'wrong_active_reminders_filter'
+    return True, 'ok'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--models', nargs='+', default=['qwen2.5:7b'])
-    parser.add_argument('--cases', nargs='+', default=['text', 'focused', 'full'])
+    parser.add_argument('--cases', nargs='+', choices=('text', 'focused', 'full', *EXTRA_CASES),
+                        default=['text', 'focused', 'full'])
+    parser.add_argument('--target-seconds', type=float, default=30,
+                        help='Per-request acceptance threshold, including load and prompt evaluation')
     parser.add_argument('--ctx', type=int, default=4096)
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--compact', action='store_true', help='Use candidate compact wording; policies remain.')
@@ -64,6 +105,9 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--output', default='reports/speed/baseline.json')
     args = parser.parse_args()
+    if (not math.isfinite(args.target_seconds) or not math.isfinite(args.timeout)
+            or args.target_seconds <= 0 or args.timeout <= 0 or args.repeat < 1):
+        parser.error('target-seconds, timeout and repeat must be finite and positive')
     output = ROOT / args.output
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='jarvis-speed-') as temporary:
@@ -76,13 +120,18 @@ def main():
             from system_prompts import get_system_prompt, LOCAL_LANGUAGE_POLICY
             import httpx
             fixture = CapabilityRouteTests('test_actual_declarations_all_survive_host_64_tool_40000_char_budget')
-            fixture.setUp()
+            # Manual IsolatedAsyncioTestCase fixtures need their runner for cleanups.
+            fixture._setupAsyncioRunner()
             try:
+                fixture.setUp()
                 all_tools = fixture.tools
                 rows = []
                 data = {'scope': 'Synthetic HTTP model decisions only; no tools dispatched, no personal data, no audio.',
                         'context': args.ctx, 'threads': args.threads, 'compact': args.compact,
-                        'identity': args.identity, 'rows': rows}
+                        'identity': args.identity, 'target_seconds': args.target_seconds,
+                        'planned_cases': list(args.cases), 'planned_models': list(args.models),
+                        'planned_repeat': args.repeat,
+                        'pass': False, 'rows': rows}
                 with httpx.Client(base_url='http://127.0.0.1:11434', trust_env=False,
                                   timeout=args.timeout, follow_redirects=False) as client:
                     for model in args.models:
@@ -94,7 +143,10 @@ def main():
                                 text = 'Responda apenas: OK'
                                 tools = []
                                 expected = None
-                                if case != 'text':
+                                if case in EXTRA_CASES:
+                                    text, expected, _ = EXTRA_CASES[case]
+                                    tools = all_tools
+                                elif case != 'text':
                                     text = 'Mostre minhas tarefas pendentes.'
                                     expected = 'listar_tarefas'
                                     tools = all_tools if case == 'full' else [t for t in all_tools if t['name'] == expected]
@@ -102,7 +154,7 @@ def main():
                                 if args.compact:
                                     from system_prompts import get_compact_system_prompt
                                     composer = get_compact_system_prompt
-                                prompt = composer(memory_enabled=True, web_enabled=case == 'full', tools=tools)
+                                prompt = composer(memory_enabled=True, web_enabled=case == 'full' or case in EXTRA_CASES, tools=tools)
                                 if args.identity:
                                     from runtime_identity import build_runtime_identity
                                     prompt = build_runtime_identity(
@@ -125,15 +177,28 @@ def main():
                                     row.update({k: raw.get(k) for k in ('done_reason', 'prompt_eval_count',
                                         'prompt_eval_duration', 'eval_count', 'eval_duration', 'load_duration')})
                                     row.update(text=message.text, calls=calls)
-                                    row['quality_pass'], row['quality_reason'] = assess_decision(message, tools, expected)
+                                    row['quality_pass'], row['quality_reason'] = assess_case(message, tools, case, expected)
                                 except Exception as exc:
                                     row.update(error=type(exc).__name__ + ': ' + str(exc), quality_pass=False)
+                                    if isinstance(exc, httpx.TimeoutException):
+                                        # A client timeout does not stop Ollama's native worker.
+                                        # Never queue a second request behind unobserved work.
+                                        data['stopped_after_timeout'] = True
                                 row['seconds'] = round(time.perf_counter() - started, 3)
+                                row['pass_threshold'] = bool(row['quality_pass'] and row['seconds'] < args.target_seconds)
                                 rows.append(row)
+                                expected_rows = len(args.models) * args.repeat * len(args.cases)
+                                data['pass'] = len(rows) == expected_rows and all(r['pass_threshold'] for r in rows)
                                 output.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
                                 print(json.dumps(row, ensure_ascii=False), flush=True)
+                                if data.get('stopped_after_timeout'):
+                                    return 0
             finally:
-                fixture.doCleanups()
+                try:
+                    if not fixture.doCleanups():
+                        raise RuntimeError('Synthetic benchmark fixture cleanup failed')
+                finally:
+                    fixture._tearDownAsyncioRunner()
     return 0
 
 
