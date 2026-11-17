@@ -92,6 +92,54 @@ LLM. **Não mede microfone, STT, TTS, renderização ou latência percebida na C
 Não é comparável diretamente a uma resposta completa por voz. Repetições anteriores
 variaram; estes números são uma amostra local, não um SLA.
 
+### GUI real, sem inferência: oito consultas aprovadas
+
+O novo [benchmark de GUI](<tools/benchmark_gui_reads.py>) abre o App com Tk real,
+mas janela oculta, e aciona o botão de envio oito vezes: quatro leituras, duas
+passagens. Percorre `App.send`, runtime, construção do pipeline, engine, política,
+ações SQLite temporárias, polling e conteúdo efetivo do widget de chat.
+
+- Última revalidação: oito respostas entre **114,1 e 374,8 ms**, todas abaixo do
+  critério de 1 s. Uma execução anterior ficou entre 87,5 e 119,1 ms; a variação
+  reforça que isso é uma medição local, não um SLA.
+- Zero chamadas ao modelo e ao STT; conteúdo literal e proveniência conferidos.
+- Botão Stop, fechamento do App, término do worker/supervisor e remoção dos bancos
+  temporários verificados; zero callbacks Tk restantes e zero eventos negados.
+- Última preparação até pronta: 3,112 s; execução total: 5,611 s. **Startup não está
+  homologado:** os provedores de modelo/STT são substitutos que proíbem inferência.
+
+Fonte: [relatório da GUI](<reports/speed/gui-personal-reads.json>). Serviços periféricos
+(tray, hotkeys, captura, agendadores e lançamento nativo/browser) são isolados e
+explicitados no relatório. Os loaders reais de aparência/voz são redirecionados
+para diretórios temporários. Não valida layout visível, Electron, modelo real ou
+áudio físico. A auditoria é de eventos Python, não uma sandbox de rede do Windows.
+
+### Voz sintética real: critério reprovado, configuração preservada
+
+O [benchmark de voz](<tools/benchmark_voice_reads.py>) usa Piper para gerar quatro
+áudios limpos, Whisper base local CPU/int8/2 threads para transcrevê-los, depois o
+engine/despachante/SQLite reais e Piper para a resposta. Não usa microfone, alto-falante,
+GUI, nuvem ou inferência LLM. Uma tentativa de cair no LLM é registrada como falha,
+não como sucesso do atalho. O tempo começa após preparar/ler o áudio de entrada.
+
+Comparação pareada com os **mesmos hashes SHA-256 dos quatro WAVs**:
+
+| Decodificação | Comandos corretos | STT por áudio | Primeira resposta WAV | Critério <5 s + acerto |
+|---|---:|---|---|---|
+| Beam 5, VAD ligado, padrão ensaiado | 1/4 | 3,504–5,440 s | 6,836 s para ideias; demais não concluíram sem LLM | FAIL |
+| Beam 1, VAD desligado, candidato | 0/4 | 3,268–4,958 s | Nenhuma resposta pelo atalho | FAIL |
+
+Fontes: [padrão pareado](<reports/speed/voice-paired-default.json>) e
+[candidato pareado](<reports/speed/voice-paired-fast.json>). A amostra é pequena e a
+ordem não foi randomizada; não demonstra causalmente ganho de beam/VAD. Houve erros
+como “Mostre meus lembretes ativos” → “Mostrem os limites ativos” e “rotinas” →
+“oceanas”. O reconhecimento estrito recusou esses pedidos: não se adicionou fuzzy
+matching para ocultar erro semântico. Nenhum desses ajustes foi aplicado ao perfil.
+
+A resposta WAV recebida pelo callback não comprova reprodução no alto-falante.
+Voz sintética limpa, da mesma voz de TTS, também não comprova acurácia com sotaques,
+ruído ou microfone. O critério de voz e a homologação geral continuam abertos.
+
 ### Modelos: nenhum candidato aprovado para o inventário completo
 
 | Candidato e contexto | Texto simples | Uma ferramenta | 48 ferramentas |
@@ -156,6 +204,12 @@ Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
   e com fontes de produção iguais antes/depois. Essa correção preserva a seleção
   do perfil; não é evidência de redução de latência nem um novo ensaio do modelo.
 
+- Rodada GUI/voz: 72 testes direcionados PASS em 13,724 s, incluindo execução Tk
+  em processo novo e cinco contratos offline do benchmark de voz. Os dois ensaios
+  reais de STT/TTS pareados **falharam no critério funcional/latência**, como acima.
+- 236 contratos novamente PASS, 0 skips, 34,935 s no harness (33,643 s no unittest);
+  fontes de produção iguais antes/depois. Guarda de versionamento: 281 fontes PASS.
+
 Os conjuntos têm testes em comum: **não somar como testes distintos**.
 Não representam suíte global, conformidade do LLM, GUI com modelo real ou áudio físico.
 
@@ -168,6 +222,27 @@ No PowerShell, na raiz do projeto, com a instalação da etapa 1 preparada:
 .\.venv\Scripts\python.exe -B -m unittest tests.test_speed_policy tests.test_speed_pipeline tests.test_speed_host tests.test_speed_prompts tests.test_speed_benchmark tests.test_local_language_latency tests.test_local_llm tests.test_model_profiles tests.test_runtime_identity -q
 .\.venv\Scripts\python.exe -B tools/audit_ai_capabilities.py contracts
 ```
+
+GUI isolada (processo novo, requer Tk disponível; sem modelo/áudio reais):
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_gui_reads.py
+.\.venv\Scripts\python.exe -B -m unittest tests.test_speed_gui_benchmark tests.test_speed_voice_benchmark -q
+```
+
+Voz sintética (requer modelos Piper locais e snapshot Whisper já baixado; não baixa
+modelos nem aplica configurações). Substitua o caminho de exemplo por seu snapshot:
+
+```powershell
+$model = 'C:\cache\faster-whisper-base\snapshot'
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs --output reports/speed/voice-paired-default.json
+.\.venv\Scripts\python.exe -B tools/benchmark_voice_reads.py --stt-model $model --input-dir reports/speed/synthetic-voice-inputs --beam-size 1 --no-vad --output reports/speed/voice-paired-fast.json
+```
+
+Exit code 1 nesses ensaios de voz significa critério reprovado (como nos resultados
+acima); consulte o relatório para distinguir erros de inicialização. Os WAVs
+reutilizados ficam restritos a `reports/speed`. Contratos offline de voz entraram no
+CI; a integração Tk foi executada localmente, sem alegar execução do CI remoto.
 
 Ensaio do modelo (Ollama local já iniciado e modelo instalado; não despacha ferramentas):
 
@@ -185,7 +260,9 @@ Não executar várias inferências em paralelo ao comparar resultados.
 1. Aprovar qualidade e latência de um modelo/contexto para conversa geral com as
    capacidades realmente necessárias, sem omitir políticas ou cortar ferramentas
    silenciosamente. Os candidatos medidos ainda não atendem esse critério.
-2. Medir tempos completos na GUI, incluindo startup/warmup, entrada e saída de voz.
+2. Homologar GUI com startup/warmup do modelo real e entrada/saída de voz. O caminho
+   de oito consultas com Tk oculto passou sem LLM; o ensaio separado de voz sintética
+   falhou. Nenhum dos dois equivale a esse fluxo completo ou ao hardware de áudio.
 3. Validar tarefas frequentes além dessas quatro leituras, com limites definidos
    antes do teste e amostras repetidas.
 
