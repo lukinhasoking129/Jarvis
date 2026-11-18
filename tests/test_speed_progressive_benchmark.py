@@ -134,12 +134,14 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
             client.post.side_effect = httpx.RemoteProtocolError('ambiguous transport')
             with patch.object(CapabilityRouteTests, 'setUp', capture), \
                     patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full', 'ideas_full',
-                                       '--output', str(output)]), \
+                                       '--thinking', 'off', '--output', str(output)]), \
                     patch('httpx.Client') as factory, patch('builtins.print'):
                 factory.return_value.__enter__.return_value = client
                 self.assertEqual(main(), 0)
             report = json.loads(output.read_text(encoding='utf-8'))
             self.assertEqual(client.post.call_count, 1)
+            self.assertIs(report['thinking'], False)
+            self.assertIs(client.post.call_args.kwargs['json']['think'], False)
             self.assertEqual(report['attempted_cases'], ['arithmetic_full'])
             self.assertEqual(report['skipped_cases'], ['ideas_full'])
             self.assertFalse(report['pass'])
@@ -175,6 +177,34 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
         self.assertFalse(result['authorization_granted'])
         self.assertFalse(result['executed'])
         self.assertEqual(row['requests'][1]['exposed_names'], [SELECTOR, 'listar_ideias'])
+
+    def test_thinking_override_is_explicit_per_request_and_does_not_change_policy(self):
+        from copy import deepcopy
+        before = deepcopy(TOOLS)
+        for thinking in (None, False, True):
+            with self.subTest(thinking=thinking):
+                client = Mock()
+                client.post.side_effect = [response(name=SELECTOR, args={'names': ['listar_ideias']}),
+                                           response(name='listar_ideias')]
+                row = run_case(client, self.provider, TOOLS, 'Policies unchanged.', 'ideas_full',
+                               thinking=thinking)
+                self.assertTrue(row['quality_pass'])
+                self.assertIs(row['thinking'], thinking)
+                for call in client.post.call_args_list:
+                    payload = call.kwargs['json']
+                    if thinking is None:
+                        self.assertNotIn('think', payload)
+                    else:
+                        self.assertIs(payload['think'], thinking)
+                    self.assertIn('Policies unchanged.', payload['messages'][0]['content'])
+                    self.assertEqual(payload['options']['num_predict'], 96)
+                    self.assertEqual(payload['options']['temperature'], 0)
+                self.assertEqual(TOOLS, before)
+        for invalid in ('false', 0, 1, []):
+            client = Mock()
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                run_case(client, self.provider, TOOLS, 'Policies.', 'ideas_full', thinking=invalid)
+            client.post.assert_not_called()
 
     def test_direct_non_exposed_call_is_rejected(self):
         client = Mock()

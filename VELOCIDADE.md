@@ -340,6 +340,38 @@ nenhum caso seguinte foi enfileirado após o erro. **Ambos os candidatos continu
 reprovados para promoção**. Não há integração da descoberta no pipeline real nem
 prova de latência de turno completo/GUI/voz nestes três relatórios.
 
+#### Candidato alternativo Qwen 3 com `think=false`
+
+O tag local `qwen3:1.7b` foi baixado para um ensaio separado; o servidor o identifica
+como **2,0B parâmetros, Q4_K_M**, 1.359.293.444 bytes, digest
+`8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7`.
+Ollama 0.40.16 anuncia capacidades `completion`, `tools` e `thinking`.
+Nenhum modelo anterior foi removido e nenhum perfil pessoal foi alterado.
+
+O benchmark experimental ganhou `--thinking default|on|off`: `default` mantém o
+payload anterior sem campo `think`; `off` envia literalmente `think=false` em
+**todas** as fases da descoberta. A opção não é ligada ao provider/engine da GUI.
+O ensaio manteve prompt normal completo, identidade, catálogo das 48 ferramentas,
+CPU/8 threads, contexto 8.192, temperatura 0, saída máxima 96 tokens, até três
+requisições e alvo de acerto em menos de 30 s. Enviar o campo não comprova que o
+servidor o respeitou internamente; não foi feita comparação pareada com `think=true`.
+
+| Pedido | Tempo do caso | Resultado observado pelo decoder/oráculo |
+|---|---:|---|
+| Ideias | 129,892 s | Sem texto público/chamada decodificados: FAIL |
+| Lembretes | 11,272 s | Sem texto público/chamada decodificados: FAIL |
+| Aritmética | 7,723 s | `17 + 25 = 42.` em vez de somente `42`: FAIL do formato exato |
+| Extração | 17,404 s | Sem texto público/chamada decodificados: FAIL |
+
+Fonte: [Qwen 3 com raciocínio desativado no pedido](<reports/speed/progressive-qwen3-17b-thinking-off.json>).
+**0/4 casos passaram**; não houve descoberta bem-sucedida ou execução de ferramenta.
+O cálculo tem valor matemático correto, mas não cumpre a instrução de formato já
+fixada no oráculo. Os três resultados vazios descrevem a saída do decoder, não
+provam ausência de conteúdo bruto do servidor: o relatório não armazena esse bruto.
+O primeiro pedido levou 113,189 s no processamento de prompt e 7,927 s no carregamento,
+segundo métricas do servidor; os seguintes reutilizaram estado/contexto. Amostra única,
+não SLA nem comparação causal. **Candidato reprovado, sem promoção**.
+
 O protótipo permite no máximo oito schemas selecionados cumulativamente e três
 requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
 execução/resposta final, histórico entre turnos ou transporte remoto. Recusa seleção
@@ -399,6 +431,14 @@ Os modelos 1.5B e 3B foram baixados para o Ollama para os testes. O 7B não foi 
 Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
+
+- Candidato alternativo: **63 contratos offline PASS em 5,127 s**, com
+  ResourceWarning como erro. A opção experimental de raciocínio valida tipo estrito,
+  omite o campo no padrão, mantém `false` sem conversão indevida e o transporta em
+  todas as fases, sem alterar inventário, prompt de segurança ou recursos. O contrato
+  da CLI verifica também o marcador no relatório e no pedido. Não comprova respeito
+  ao campo pelo servidor nem integração na GUI. Os resultados reais acima usaram essa
+  opção sem alterar provider ou perfil de produção.
 
 - Reavaliação canônica: **62 contratos offline PASS em 3,510 s**, com
   ResourceWarning tratado como erro. Guarda de 285 fontes e diff check PASS.
@@ -536,6 +576,13 @@ um timeout enquanto o worker anterior puder continuar):
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --ctx 16384 --threads 8 --identity --cases ideas_full reminders_full arithmetic_full extract_full --repeat 1 --timeout 180 --target-seconds 30 --output reports/speed/full-canonical-tools-first-1.5b-rerun.json
 .\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:3b --ctx 8192 --threads 8 --cases ideas_full reminders_full arithmetic_full extract_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-canonical-tools-first-3b-rerun.json
 .\.venv\Scripts\python.exe -B -W error::ResourceWarning -m unittest tests.test_provider_inventory_wire tests.test_provider_schema_conversion tests.test_speed_benchmark tests.test_speed_progressive_benchmark tests.test_speed_pipeline tests.test_speed_policy -q
+```
+
+Reprodução do candidato alternativo (requer `ollama pull qwen3:1.7b`; o download
+foi feito somente para medição, não pelo instalador padrão):
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen3:1.7b --ctx 8192 --threads 8 --thinking off --cases ideas_full reminders_full arithmetic_full extract_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-qwen3-17b-thinking-off-rerun.json
 ```
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente

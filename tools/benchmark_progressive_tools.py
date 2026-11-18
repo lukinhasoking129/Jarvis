@@ -75,11 +75,14 @@ def checked_payload(provider, messages, tools):
     return payload
 
 
-def run_case(client, provider, inventory, prompt, case, *, target_seconds=30, timeout_seconds=90):
+def run_case(client, provider, inventory, prompt, case, *, target_seconds=30, timeout_seconds=90,
+             thinking=None):
     from local_providers.base import Msg
     from system_prompts import LOCAL_LANGUAGE_POLICY
     from tools.benchmark_latency import EXTRA_CASES, assess_case
 
+    if thinking is not None and type(thinking) is not bool:
+        raise ValueError('thinking must be None or a boolean')
     text, expected = ('Mostre minhas tarefas pendentes.', 'listar_tarefas')
     if case in EXTRA_CASES:
         text, expected, _ = EXTRA_CASES[case]
@@ -97,7 +100,7 @@ def run_case(client, provider, inventory, prompt, case, *, target_seconds=30, ti
     row = {'case': case, 'inventory_count': len(inventory), 'tools_dispatched': 0,
            'scope': 'Decision only; no dispatcher, SessionPolicy preflight or real receipt/final answer.',
            'request_timeout_seconds': timeout_seconds, 'timeout_scope': 'HTTP inactivity phases, not whole case',
-           'max_requests': MAX_REQUESTS, 'max_selected': MAX_SELECTED,
+           'max_requests': MAX_REQUESTS, 'max_selected': MAX_SELECTED, 'thinking': thinking,
            'baseline_payload_chars': len(json.dumps(full, ensure_ascii=False)),
            'quality_pass': False, 'pass_threshold': False, 'requests': []}
     selected = []
@@ -106,6 +109,9 @@ def run_case(client, provider, inventory, prompt, case, *, target_seconds=30, ti
         for index in range(MAX_REQUESTS):
             request_started = None
             payload = checked_payload(provider, messages, exposed)
+            # Experimental native transport override, never persisted in a profile.
+            if thinking is not None:
+                payload['think'] = thinking
             request = {'exposed_names': [tool['name'] for tool in exposed],
                        'payload_chars': len(json.dumps(payload, ensure_ascii=False))}
             row['requests'].append(request)
@@ -159,6 +165,8 @@ def main():
     parser.add_argument('--model', default='qwen2.5:1.5b')
     parser.add_argument('--ctx', type=int, default=8192)
     parser.add_argument('--threads', type=int, default=8)
+    parser.add_argument('--thinking', choices=('default', 'on', 'off'), default='default',
+                        help='Experimental native think flag; default omits the field')
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--target-seconds', type=float, default=30)
     parser.add_argument('--cases', nargs='+', choices=CASES, default=list(CASES))
@@ -167,10 +175,12 @@ def main():
     if (not math.isfinite(args.timeout) or not math.isfinite(args.target_seconds)
             or args.timeout <= 0 or args.target_seconds <= 0 or args.ctx < 1 or args.threads < 1):
         parser.error('Resource and acceptance limits must be finite and positive')
+    thinking = {'default': None, 'on': True, 'off': False}[args.thinking]
     output = ROOT / args.output
     output.parent.mkdir(parents=True, exist_ok=True)
     data = {'scope': 'Experimental HTTP schema discovery only; no application dispatch or profile changes.',
             'model': args.model, 'context': args.ctx, 'threads': args.threads,
+            'thinking': thinking,
             'wire_schema_format': 'json-schema-lowercase-types-v1',
             'target_seconds': args.target_seconds, 'request_timeout_seconds': args.timeout,
             'timeout_scope': 'Per-request HTTP inactivity phases; NOT whole-case wall-clock deadline',
@@ -204,7 +214,8 @@ def main():
                                   follow_redirects=False, timeout=args.timeout) as client:
                     for case in args.cases:
                         row = run_case(client, provider, inventory, prompt, case,
-                                       target_seconds=args.target_seconds, timeout_seconds=args.timeout)
+                                       target_seconds=args.target_seconds, timeout_seconds=args.timeout,
+                                       thinking=thinking)
                         data['rows'].append(row)
                         data['attempted_cases'].append(case)
                         data['skipped_cases'] = args.cases[len(data['rows']):]
