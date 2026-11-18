@@ -100,6 +100,31 @@ class SpeedBenchmarkTests(unittest.TestCase):
             self.assertEqual(report['target_seconds'], 30)
             self.assertEqual(report['planned_cases'], ['arithmetic_full', 'ideas_full'])
             self.assertEqual(report['planned_repeat'], 2)
+            self.assertEqual(report['wire_schema_format'], 'json-schema-lowercase-types-v1')
+
+    def test_ambiguous_transport_error_also_stops_before_remaining_requests(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        import httpx
+        from tools.benchmark_latency import main
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.json'
+            client = Mock()
+            client.post.side_effect = httpx.ReadError('synthetic disconnected worker')
+            with patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full', 'ideas_full',
+                                    '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            self.assertEqual(client.post.call_count, 1)
+            self.assertEqual(len(report['rows']), 1)
+            self.assertFalse(report['pass'])
+            self.assertTrue(report['stopped_after_transport_error'])
+            self.assertNotIn('stopped_after_timeout', report)
+            self.assertIn('ReadError', report['stop_reason'])
 
     def test_completed_varied_report_requires_all_quality_and_latency_passes(self):
         import json
@@ -138,6 +163,40 @@ class SpeedBenchmarkTests(unittest.TestCase):
                 self.assertTrue(row['quality_pass'])
                 self.assertTrue(row['pass_threshold'])
                 self.assertEqual(row['tools'], 48)
+
+    def test_incomplete_or_output_limited_responses_cannot_pass_even_with_correct_text(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        from local_providers.llm_openai import OllamaLLM
+        from tools.benchmark_latency import main
+        for ending in ({'done': False}, {'done': True, 'done_reason': 'length'}):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'result.json'
+                raw = {'message': {'content': '42'}, 'eval_count': 96,
+                       'prompt_eval_count': 7000, 'eval_duration': 12345, **ending}
+                client = Mock()
+                client.post.return_value.json.return_value = raw
+                with patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full',
+                                        '--output', str(output)]), \
+                        patch('httpx.Client') as factory, patch('builtins.print'), \
+                        patch.object(OllamaLLM, '_decode_message',
+                                     side_effect=AssertionError('Incomplete response must not be decoded')):
+                    factory.return_value.__enter__.return_value = client
+                    self.assertEqual(main(), 0)
+                report = json.loads(output.read_text(encoding='utf-8'))
+                self.assertFalse(report['pass'])
+                self.assertEqual(client.post.call_count, 1)
+                row = report['rows'][0]
+                self.assertFalse(row['quality_pass'])
+                self.assertFalse(row['pass_threshold'])
+                self.assertEqual(row['quality_reason'], 'incomplete_model_response')
+                self.assertEqual(row['incomplete_message'], raw['message'])
+                self.assertEqual(row['eval_count'], 96)
+                self.assertEqual(row['prompt_eval_count'], 7000)
+                self.assertEqual(row['eval_duration'], 12345)
+                self.assertNotIn('calls', row)
 
     def test_non_finite_or_non_positive_acceptance_limits_are_rejected(self):
         from unittest.mock import patch

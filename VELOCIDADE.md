@@ -302,8 +302,43 @@ Gemini. O guard do experimento compara agora o schema canônico de transporte;
 continua recusando perda ou alteração de restrições e ordem. Novos relatórios desse
 experimento registram `wire_schema_format=json-schema-lowercase-types-v1`.
 
-Não se atribui ganho de velocidade ou acerto a essa correção sem novo ensaio; o
+A correção de tipos, isoladamente, não prova ganho de velocidade ou acerto. O
 modelo/contexto pessoal continua inalterado e a homologação geral permanece aberta.
+
+#### Reavaliação com tipos canônicos, começando pelas consultas
+
+Os ensaios seguintes usaram o transporte corrigido, CPU/8 threads, temperatura 0,
+96 tokens de saída e alvo prévio de **acerto em menos de 30 s por caso**. Não houve
+execução de ferramentas nem mudança de perfil. O primeiro ensaio começou com o
+Ollama sem modelo residente; os pedidos seguintes do mesmo ensaio reutilizam o
+processo/contexto. São observações individuais, não comparação causal com o legado.
+
+| Configuração | Pedido | Total observado | Resultado |
+|---|---|---:|---|
+| 1.5B/8.192, descoberta | Ideias | 117,328 s | Pediu nome de conta desnecessário, sem ferramenta: FAIL |
+| 1.5B/8.192, descoberta | Lembretes | 9,258 s | Pediu data desnecessária, sem ferramenta: FAIL |
+| 1.5B/8.192, descoberta | Aritmética | 2,535 s | `42`, correto: PASS deste caso |
+| 1.5B/8.192, descoberta | Extração | 4,747 s | JSON Aurora correto: PASS deste caso |
+| 1.5B/16.384, 48 schemas diretos | Ideias | 180,018 s | ReadTimeout: FAIL; outros três casos não executados |
+| 3B/8.192, descoberta | Ideias | 180,052 s | ReadTimeout: FAIL; outros três casos omitidos |
+
+Fontes: [1.5B com descoberta e tipos canônicos](<reports/speed/progressive-canonical-tools-first-1.5b.json>),
+[1.5B com inventário completo canônico](<reports/speed/full-canonical-tools-first-1.5b.json>) e
+[3B com descoberta e tipos canônicos](<reports/speed/progressive-canonical-tools-first-3b.json>).
+No 1.5B com descoberta, todos os quatro casos foram tentados: **2/4 acertaram**,
+mas **nenhuma das duas consultas descobriu/chamou a ferramenta**. O primeiro
+processamento de prompt consumiu 104,736 s; o carregamento, 2,967 s, segundo o
+servidor. A velocidade de texto quente não resolveu o erro funcional.
+
+O ensaio direto 1.5B foi iniciado antes da inclusão do marcador de formato no
+benchmark completo; por isso seu JSON não contém `wire_schema_format`. Ele usou
+o serializer corrigido do commit `0a52f5e`; o relatório não foi reescrito para
+acrescentar o campo. Novas execuções do benchmark completo passam a registrá-lo.
+O ensaio 3B foi feito separadamente após a retomada, com `/api/ps` vazio, e não
+ao lado de outra inferência nossa. O timeout do cliente não mata o worker nativo;
+nenhum caso seguinte foi enfileirado após o erro. **Ambos os candidatos continuam
+reprovados para promoção**. Não há integração da descoberta no pipeline real nem
+prova de latência de turno completo/GUI/voz nestes três relatórios.
 
 O protótipo permite no máximo oito schemas selecionados cumulativamente e três
 requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
@@ -314,8 +349,8 @@ ordem, por truncamento ou alteração silenciosa. Os schemas originais não são
 substituídos por parâmetros genéricos. O relatório mede o total do caso, incluindo
 gerações extras de descoberta, contra o alvo de 30 s. O `--timeout` é de inatividade
 HTTP **por requisição**, não prazo global de um turno; até três requisições podem
-custar mais que esse valor. O ensaio observado fez só uma requisição e não recebeu
-resposta: não mediu qualidade da seleção nem latência das fases seguintes.
+custar mais que esse valor. O ensaio original de 90 s fez só uma requisição e não
+recebeu resposta: não mediu qualidade da seleção nem latência das fases seguintes.
 
 A revisão do benchmark também endureceu a parada: um erro de transporte ambíguo,
 não apenas timeout, interrompe os casos seguintes sem retry. Os novos relatórios
@@ -365,6 +400,20 @@ Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
 
+- Reavaliação canônica: **62 contratos offline PASS em 3,510 s**, com
+  ResourceWarning tratado como erro. Guarda de 285 fontes e diff check PASS.
+  Incluem três novos contratos sobre as **48 declarações reais** via serializer
+  Ollama nativo/compatível e converter Anthropic: nomes, descrições, árvores de
+  parâmetros, limites e valores literais preservados, sem aliases mutáveis entre
+  destinos ou alteração da SessionPolicy congelada. Fixture `App.__new__`, HOME e
+  bancos temporários; construção real de App, HTTP e JSON ambiente são recusados.
+  Isso não prova aceitação por servidor nem conversão completa do dialeto Gemini.
+  O benchmark completo agora também recusa `done=false`/`done_reason=length` antes
+  de decodificar, retém os contadores e não conta texto parcial como acerto. Erro
+  ambíguo de transporte interrompe os pedidos seguintes, como já fazia a descoberta.
+  Esses guardas têm respostas falsas em testes; não houve novo ensaio real após
+  adicioná-los. Os relatórios canônicos desta rodada foram preservados sem backfill.
+
 - Correção de fronteira dos schemas: **130 contratos offline PASS em 7,705 s**,
   com ResourceWarning como erro, incluindo cinco novos testes de conversão e o
   payload real do serializer nativo/compatível, sem rede/modelo. Mais **236 contratos
@@ -372,8 +421,8 @@ Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
   iguais antes/depois. Os conjuntos se sobrepõem. Guarda de 284 fontes e diff check
   PASS; CI configurado para os novos testes, mas não executado remotamente.
   Um assert adicional do marcador `wire_schema_format` foi validado depois no
-  subconjunto de conversão/descoberta. Nenhuma inferência com a correção aplicada
-  foi realizada nesta rodada: os resultados de modelo acima permanecem históricos.
+  subconjunto de conversão/descoberta. Naquela rodada de correção não houve
+  inferência pós-fix; os novos ensaios estão separados na reavaliação canônica acima.
 
 - Rodada de prefixo compartilhado: **71 contratos offline PASS em 3,548 s**,
   ResourceWarning como erro, guarda de 283 fontes e diff check PASS. Novo contrato
@@ -477,6 +526,17 @@ atual aplica a normalização de tipos descrita acima; para uma nova medição u
 nome de saída novo (por exemplo, `reports/speed/progressive-canonical-3b.json`), sem
 sobrescrever o registro legado. Nenhum comando atual reproduz retroativamente os
 bytes do transporte antigo.
+
+Parâmetros da reavaliação com tipos canônicos, com caminhos **novos** para não
+sobrescrever os resultados citados (execute um comando por vez, nunca depois de
+um timeout enquanto o worker anterior puder continuar):
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:1.5b --ctx 8192 --threads 8 --cases ideas_full reminders_full arithmetic_full extract_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-canonical-tools-first-1.5b-rerun.json
+.\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --ctx 16384 --threads 8 --identity --cases ideas_full reminders_full arithmetic_full extract_full --repeat 1 --timeout 180 --target-seconds 30 --output reports/speed/full-canonical-tools-first-1.5b-rerun.json
+.\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:3b --ctx 8192 --threads 8 --cases ideas_full reminders_full arithmetic_full extract_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-canonical-tools-first-3b-rerun.json
+.\.venv\Scripts\python.exe -B -W error::ResourceWarning -m unittest tests.test_provider_inventory_wire tests.test_provider_schema_conversion tests.test_speed_benchmark tests.test_speed_progressive_benchmark tests.test_speed_pipeline tests.test_speed_policy -q
+```
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente
 para regenerá-los em outra instalação. O benchmark de modelo registra falhas em

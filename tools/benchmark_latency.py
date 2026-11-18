@@ -129,6 +129,7 @@ def main():
                 data = {'scope': 'Synthetic HTTP model decisions only; no tools dispatched, no personal data, no audio.',
                         'context': args.ctx, 'threads': args.threads, 'compact': args.compact,
                         'identity': args.identity, 'target_seconds': args.target_seconds,
+                        'wire_schema_format': 'json-schema-lowercase-types-v1',
                         'planned_cases': list(args.cases), 'planned_models': list(args.models),
                         'planned_repeat': args.repeat,
                         'pass': False, 'rows': rows}
@@ -172,18 +173,25 @@ def main():
                                     response = client.post('/api/chat', json=payload)
                                     response.raise_for_status()
                                     raw = response.json()
+                                    row.update({k: raw.get(k) for k in ('done', 'done_reason', 'prompt_eval_count',
+                                        'prompt_eval_duration', 'eval_count', 'eval_duration', 'load_duration')})
+                                    if raw.get('done') is False or raw.get('done_reason') == 'length':
+                                        row['incomplete_message'] = raw.get('message')
+                                        row['quality_reason'] = 'incomplete_model_response'
+                                        raise ValueError('Incomplete or output-limited model response')
                                     message = provider._decode_message(raw['message'])
                                     calls = message.tool_calls or []
-                                    row.update({k: raw.get(k) for k in ('done_reason', 'prompt_eval_count',
-                                        'prompt_eval_duration', 'eval_count', 'eval_duration', 'load_duration')})
                                     row.update(text=message.text, calls=calls)
                                     row['quality_pass'], row['quality_reason'] = assess_case(message, tools, case, expected)
                                 except Exception as exc:
                                     row.update(error=type(exc).__name__ + ': ' + str(exc), quality_pass=False)
-                                    if isinstance(exc, httpx.TimeoutException):
-                                        # A client timeout does not stop Ollama's native worker.
+                                    if isinstance(exc, httpx.TransportError):
+                                        # A failed HTTP phase does not stop Ollama's worker.
                                         # Never queue a second request behind unobserved work.
-                                        data['stopped_after_timeout'] = True
+                                        data['stopped_after_transport_error'] = True
+                                        data['stop_reason'] = row['error']
+                                        if isinstance(exc, httpx.TimeoutException):
+                                            data['stopped_after_timeout'] = True
                                 row['seconds'] = round(time.perf_counter() - started, 3)
                                 row['pass_threshold'] = bool(row['quality_pass'] and row['seconds'] < args.target_seconds)
                                 rows.append(row)
@@ -191,7 +199,7 @@ def main():
                                 data['pass'] = len(rows) == expected_rows and all(r['pass_threshold'] for r in rows)
                                 output.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
                                 print(json.dumps(row, ensure_ascii=False), flush=True)
-                                if data.get('stopped_after_timeout'):
+                                if data.get('stopped_after_transport_error'):
                                     return 0
             finally:
                 try:
