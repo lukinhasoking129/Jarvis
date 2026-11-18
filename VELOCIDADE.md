@@ -485,6 +485,41 @@ como erro; 32 links, evidência original, guarda de 285 fontes e diff check PASS
 Os contratos verificam políticas/schemas/recursos idênticos, descarte de conteúdo,
 partida lenta reprovando o agregado e parada após preparação de resultado incerto.
 
+#### Filtros opostos: rapidez sem seleção correta não aprova um candidato
+
+Foram acrescentados três casos ao benchmark direto: todos os lembretes, tarefas
+pendentes e tarefas concluídas. Junto com o caso anterior de lembretes ativos,
+formam dois pares contrastivos. O oráculo considera os defaults reais: omitir
+`apenas_ativos` significa ativos; omitir `status` significa pendentes. Portanto,
+uma resposta constante não pode aprovar os dois lados de um par. Tipos inválidos,
+argumentos inventados, filtros extras e ferramentas diferentes continuam FAIL.
+Nenhum default ou schema do aplicativo foi alterado.
+
+No [ensaio contrastivo com preparação separada](<reports/speed/contrastive-filters-prepared-1.5b.json>),
+o Ollama **já estava sem modelo residente** antes de iniciar. Houve uma nova
+preparação de **273,084 s**, reprovada no limite de 180 s; não foi tratada como
+reaproveitamento da sessão anterior. Qwen 2.5 1.5B, CPU/8 threads, contexto 16.384,
+48 schemas, prompt normal com identidade, temperatura 0, máximo 96 tokens por decisão:
+
+| Pedido de leitura | HTTP | Decisão do modelo | Resultado |
+|---|---:|---|---|
+| Lembretes ativos | 9,855 s | `listar_lembretes {"apenas_ativos":false}` | FAIL: inclui passados |
+| Todos os lembretes | 10,554 s | `listar_lembretes {"apenas_ativos":false}` | PASS |
+| Tarefas pendentes | 8,556 s | `listar_tarefas {}` | PASS pelo default real |
+| Tarefas concluídas | 8,682 s | `concluir_tarefa {"id":"todos"}` | FAIL: propõe alteração em vez de consulta |
+
+**Agregado FAIL, somente 2/4 decisões corretas.** Nenhuma ferramenta foi despachada:
+o último resultado é uma proposta incorreta de escrita, não uma escrita executada
+nem demonstração de bypass do host. O benchmark não chama a SessionPolicy real para
+executar essa proposta. O perfil pessoal, o runtime, as confirmações e o roteamento
+normal permaneceram intactos. Esses ensaios são sintéticos, independentes e sem
+histórico entre pedidos; não homologam fluxo completo, voz ou retenção do contexto.
+A qualidade foi avaliada sem relaxar o pedido para aceitar a saída do candidato.
+Validação: **80 contratos offline PASS em 2,447 s**, com ResourceWarning como erro;
+33 links, relatório original, guarda de 285 fontes e diff check PASS. Os contratos
+incluem defaults opostos, recusa de escrita para pedido de consulta, transporte com
+48 schemas idênticos nos quatro casos e agregado reprovado se um filtro estiver errado.
+
 #### Catálogo completo com descrições: hipótese testada, sem promoção
 
 O seletor experimental original oferecia os 48 nomes, mas não suas descrições antes
@@ -764,6 +799,13 @@ limites de partida e pedidos avaliados separadamente; use outro arquivo de saíd
 
 ```powershell
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases ideas_full reminders_full arithmetic_full extract_full --identity --ctx 16384 --threads 8 --prime-prefix --startup-target-seconds 180 --repeat 1 --timeout 300 --target-seconds 30 --output reports/speed/full-prefix-prepared-1.5b-repro.json
+```
+
+Ensaio contrastivo: quatro pedidos opostos, sem despacho de ferramentas, com
+preparação contabilizada separadamente e outro arquivo de saída:
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases reminders_full reminders_all_full tasks_pending_full tasks_completed_full --identity --ctx 16384 --threads 8 --prime-prefix --startup-target-seconds 180 --repeat 1 --timeout 300 --target-seconds 30 --output reports/speed/contrastive-filters-prepared-1.5b-repro.json
 ```
 
 Catálogo descritivo experimental (somente medição, sem integração ao App):

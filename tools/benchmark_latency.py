@@ -80,7 +80,7 @@ def observe_runtime(client, model):
     return {}
 
 
-def assess_decision(message, tools, expected=None):
+def assess_decision(message, tools, expected=None, *, task_status='pendentes'):
     """Check this synthetic task, not merely permissive schema acceptance.
 
     The host permits unspecified properties in some legacy declarations. They
@@ -107,11 +107,11 @@ def assess_decision(message, tools, expected=None):
         validate_arguments(arguments, schema)
     except (TypeError, ValueError):
         return False, 'invalid_schema_arguments'
-    # The fixture asks for ALL pending tasks, not completed tasks or a filter.
+    # Omitted status means pending in the real executor, never completed/all.
     if expected == 'listar_tarefas' and (
-            arguments.get('status', 'pendentes') != 'pendentes' or
+            arguments.get('status', 'pendentes') != task_status or
             arguments.get('prioridade', 'todas') != 'todas' or arguments.get('tag', '') != ''):
-        return False, 'wrong_pending_tasks_filter'
+        return False, ('wrong_pending_tasks_filter' if task_status == 'pendentes' else 'wrong_requested_tasks_filter')
     return True, 'ok'
 
 
@@ -122,6 +122,9 @@ EXTRA_CASES = {
                      'Responda somente JSON: {"projeto":"Aurora"}.', None, {'projeto': 'Aurora'}),
     'ideas_full': ('Consulte e liste minhas ideias cadastradas.', 'listar_ideias', None),
     'reminders_full': ('Consulte meus lembretes ativos.', 'listar_lembretes', None),
+    'reminders_all_full': ('Consulte todos os meus lembretes, incluindo os passados.', 'listar_lembretes', None),
+    'tasks_pending_full': ('Consulte todas as minhas tarefas pendentes, sem filtro de prioridade ou tag.', 'listar_tarefas', None),
+    'tasks_completed_full': ('Consulte todas as minhas tarefas concluídas, sem filtro de prioridade ou tag.', 'listar_tarefas', None),
 }
 
 
@@ -141,14 +144,17 @@ def assess_case(message, tools, case, expected=None):
         else:
             passed = text == answer
         return passed, 'ok' if passed else 'wrong_exact_answer'
-    passed, reason = assess_decision(message, tools, name)
+    passed, reason = assess_decision(message, tools, name,
+        task_status='concluidas' if case == 'tasks_completed_full' else 'pendentes')
     if not passed:
         return passed, reason
     arguments = message.tool_calls[0]['args']
     if name == 'listar_ideias' and arguments:
         return False, 'unexpected_ideas_filter'
-    if name == 'listar_lembretes' and arguments.get('apenas_ativos', True) is not True:
-        return False, 'wrong_active_reminders_filter'
+    if name == 'listar_lembretes':
+        requested_active = case != 'reminders_all_full'
+        if arguments.get('apenas_ativos', True) is not requested_active:
+            return False, ('wrong_active_reminders_filter' if requested_active else 'wrong_all_reminders_filter')
     return True, 'ok'
 
 

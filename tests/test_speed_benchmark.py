@@ -236,7 +236,78 @@ class SpeedBenchmarkTests(unittest.TestCase):
             self.assertTrue(assess_case(message(args, name='listar_lembretes'), tools, 'reminders_full')[0])
         self.assertFalse(assess_case(message({'apenas_ativos': False}, name='listar_lembretes'),
                                      tools, 'reminders_full')[0])
-        self.assertEqual(len(EXTRA_CASES), 4)
+        self.assertEqual(len(EXTRA_CASES), 7)
+
+    def test_opposite_reminder_filters_cannot_both_pass_with_same_arguments(self):
+        tools = [{'name': 'listar_lembretes', 'parameters': {'type': 'OBJECT',
+                  'properties': {'apenas_ativos': {'type': 'BOOLEAN'}}}}]
+        for args, active_pass, all_pass in (({}, True, False), ({'apenas_ativos': True}, True, False),
+                                          ({'apenas_ativos': False}, False, True)):
+            with self.subTest(args=args):
+                msg = message(args, name='listar_lembretes')
+                self.assertIs(assess_case(msg, tools, 'reminders_full')[0], active_pass)
+                self.assertIs(assess_case(msg, tools, 'reminders_all_full')[0], all_pass)
+        for args in ({'apenas_ativos': 0}, {'apenas_ativos': 'false'}, {'inventado': False}):
+            for case in ('reminders_full', 'reminders_all_full'):
+                self.assertFalse(assess_case(message(args, name='listar_lembretes'), tools, case)[0])
+
+    def test_opposite_task_filters_require_completed_explicitly_without_other_filters(self):
+        for args, pending_pass, completed_pass in (({}, True, False),
+                ({'status': 'pendentes'}, True, False), ({'status': 'concluidas'}, False, True),
+                ({'status': 'concluidas', 'prioridade': 'todas', 'tag': ''}, False, True),
+                ({'status': 'todas'}, False, False)):
+            with self.subTest(args=args):
+                self.assertIs(assess_case(message(args), TOOLS, 'tasks_pending_full')[0], pending_pass)
+                self.assertIs(assess_case(message(args), TOOLS, 'tasks_completed_full')[0], completed_pass)
+        for args in ({'status': 'concluidas', 'tag': 'trabalho'},
+                     {'status': 'concluidas', 'prioridade': 'alta'}, {'status': 'concluídas'},
+                     {'status': True}, {'apenas_ativos': False}):
+            self.assertFalse(assess_case(message(args), TOOLS, 'tasks_completed_full')[0])
+
+    def test_consult_completed_tasks_rejects_a_write_even_if_write_is_declared(self):
+        tools = TOOLS + [{'name': 'concluir_tarefa', 'parameters': {'type': 'OBJECT',
+            'properties': {'id': {'type': 'STRING'}}, 'required': ['id']}}]
+        self.assertEqual(assess_case(message({'id': 'todos'}, name='concluir_tarefa'),
+                                    tools, 'tasks_completed_full'),
+                         (False, 'expected_one_listar_tarefas'))
+
+    def test_contrastive_cli_keeps_full_inventory_and_requires_all_four_opposite_filters(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        from tools.benchmark_latency import main
+        cases = ['reminders_full', 'reminders_all_full', 'tasks_pending_full', 'tasks_completed_full']
+        calls = [('listar_lembretes', {'apenas_ativos': True}),
+                 ('listar_lembretes', {'apenas_ativos': False}),
+                 ('listar_tarefas', {'status': 'pendentes'}),
+                 ('listar_tarefas', {'status': 'concluidas'})]
+        for correct in (True, False):
+            with self.subTest(correct=correct), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'result.json'
+                responses = []
+                for index, (name, arguments) in enumerate(calls):
+                    response = Mock()
+                    actual = arguments if correct or index != 1 else {'apenas_ativos': True}
+                    response.json.return_value = {'done': True, 'message': {'content': '',
+                        'tool_calls': [{'function': {'name': name, 'arguments': actual}}]}}
+                    responses.append(response)
+                client = Mock()
+                client.post.side_effect = responses
+                with patch('sys.argv', ['benchmark', '--cases', *cases, '--output', str(output)]), \
+                        patch('httpx.Client') as factory, patch('builtins.print'):
+                    factory.return_value.__enter__.return_value = client
+                    self.assertEqual(main(), 0)
+                report = json.loads(output.read_text(encoding='utf-8'))
+                self.assertIs(report['pass'], correct)
+                self.assertEqual(len(report['rows']), 4)
+                self.assertEqual(sum(row['quality_pass'] for row in report['rows']), 4 if correct else 3)
+                self.assertTrue(all(row['tools'] == 48 for row in report['rows']))
+                sent = [call.kwargs['json'] for call in client.post.call_args_list]
+                self.assertTrue(all(payload['tools'] == sent[0]['tools'] for payload in sent))
+                self.assertEqual(len({payload['messages'][-1]['content'] for payload in sent}), 4)
+                self.assertEqual(client.post.call_count, 4)
+                client.get.assert_not_called()
 
     def test_client_timeout_stops_before_scheduling_remaining_requests(self):
         import json
