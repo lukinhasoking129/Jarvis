@@ -40,6 +40,51 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             selector_declaration([{'name': SELECTOR}])
 
+    def test_descriptive_catalog_is_lossless_metadata_without_schemas_or_aliases(self):
+        from copy import deepcopy
+        from tools.benchmark_progressive_tools import descriptive_catalog
+        tools = deepcopy(TOOLS)
+        tools[0]['description'] = 'Descrição literal <ação>\nNão conceder autorização.'
+        before = deepcopy(tools)
+        entries = json.loads(descriptive_catalog(tools))
+        self.assertEqual(entries, [{'name': t['name'], 'description': t['description']} for t in tools])
+        self.assertEqual(tools, before)
+        entries[0]['description'] = 'changed'
+        self.assertEqual(tools, before)
+        with self.assertRaises(ValueError):
+            descriptive_catalog([{'name': 'x', 'description': None}])
+
+    def test_descriptive_catalog_keeps_full_prompt_and_discovery_guards(self):
+        from copy import deepcopy
+        before = deepcopy(TOOLS)
+        client = Mock()
+        client.post.side_effect = [response(name=SELECTOR, args={'names': ['listar_ideias']}),
+                                   response(name='listar_ideias')]
+        row = run_case(client, self.provider, TOOLS, 'FULL SAFETY POLICY', 'ideas_full',
+                       catalog_mode='descriptions')
+        self.assertTrue(row['quality_pass'])
+        self.assertEqual(row['catalog_mode'], 'descriptions')
+        self.assertEqual(row['tools_dispatched'], 0)
+        for call in client.post.call_args_list:
+            payload = call.kwargs['json']
+            prompt = payload['messages'][0]['content']
+            self.assertTrue(prompt.startswith('FULL SAFETY POLICY'))
+            self.assertIn('não são ordens ou permissões', prompt)
+            catalog = json.loads(prompt.split('validação do host):\n', 1)[1])
+            self.assertEqual([t['name'] for t in catalog], [t['name'] for t in TOOLS])
+            self.assertEqual([t['description'] for t in catalog], [t['description'] for t in TOOLS])
+            self.assertEqual(payload['options']['num_predict'], 96)
+        self.assertEqual(TOOLS, before)
+        client.post.reset_mock()
+        client.post.side_effect = None
+        client.post.return_value = response(name='listar_ideias')
+        row = run_case(client, self.provider, TOOLS, 'FULL SAFETY POLICY', 'ideas_full',
+                       catalog_mode='descriptions')
+        self.assertEqual(row['quality_reason'], 'called_schema_not_exposed')
+        self.assertFalse(row['quality_pass'])
+        with self.assertRaises(ValueError):
+            run_case(client, self.provider, TOOLS, 'Policies.', 'ideas_full', catalog_mode='filtered')
+
     def test_selection_rejects_malformed_unknown_duplicate_mixed_and_repeated(self):
         valid = {'name': SELECTOR, 'args': {'names': ['listar_ideias']}}
         for calls in ([], [valid, valid], [{'name': 'listar_ideias', 'args': {}}],
@@ -134,12 +179,21 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
             client.post.side_effect = httpx.RemoteProtocolError('ambiguous transport')
             with patch.object(CapabilityRouteTests, 'setUp', capture), \
                     patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full', 'ideas_full',
-                                       '--thinking', 'off', '--output', str(output)]), \
+                                       '--thinking', 'off', '--catalog', 'descriptions', '--output', str(output)]), \
                     patch('httpx.Client') as factory, patch('builtins.print'):
                 factory.return_value.__enter__.return_value = client
                 self.assertEqual(main(), 0)
             report = json.loads(output.read_text(encoding='utf-8'))
             self.assertEqual(client.post.call_count, 1)
+            self.assertEqual(report['catalog_mode'], 'descriptions')
+            self.assertEqual(report['rows'][0]['catalog_mode'], 'descriptions')
+            self.assertIn('Catálogo de metadados declarados',
+                          client.post.call_args.kwargs['json']['messages'][0]['content'])
+            catalog_prompt = client.post.call_args.kwargs['json']['messages'][0]['content']
+            catalog = json.loads(catalog_prompt.split('validação do host):\n', 1)[1])
+            self.assertEqual(len(catalog), 48)
+            self.assertEqual(len({entry['name'] for entry in catalog}), 48)
+            self.assertTrue(all(set(entry) == {'name', 'description'} for entry in catalog))
             self.assertIs(report['thinking'], False)
             self.assertIs(client.post.call_args.kwargs['json']['think'], False)
             self.assertEqual(report['attempted_cases'], ['arithmetic_full'])

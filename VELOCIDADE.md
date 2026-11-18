@@ -444,6 +444,32 @@ O caso antigo de 48 ferramentas/4.096 com 2.050 tokens processados não demonstr
 que todas as instruções/schemas couberam; tampouco prova sozinho truncamento.
 Não foi cortada nenhuma política para tentar obter PASS. Nenhum perfil foi aplicado.
 
+#### Catálogo completo com descrições: hipótese testada, sem promoção
+
+O seletor experimental original oferecia os 48 nomes, mas não suas descrições antes
+da descoberta. Foi acrescentada a opção **somente no benchmark**
+`--catalog descriptions`: acrescenta nome e descrição literais de **todas** as
+ferramentas, sem resumo, filtragem ou parâmetros genéricos. O padrão continua
+`names`, preservando o experimento anterior. O prompt completo e a identidade
+continuam presentes. Metadados não são ordens nem permissões; continua obrigatório
+selecionar o schema antes de uma decisão de chamada. Isso não integra o protocolo
+à SessionPolicy/GUI nem concede autorização de execução.
+
+No [ensaio com catálogo descritivo 1.5B](<reports/speed/progressive-descriptive-catalog-1.5b.json>),
+CPU/8 threads, contexto 8.192, temperatura 0, máximo 96 tokens, catálogo de 48
+ferramentas e alvo de acerto em menos de 30 s, o primeiro caso **Ideias** terminou
+em **ReadTimeout após 180,022 s** (180,020 s na requisição). Os três casos restantes
+(lembretes, aritmética e extração) **não foram executados**. O payload experimental
+teve 21.943 caracteres, contra referência de 34.154 com os schemas completos; essa
+contagem não prova retenção, menor custo de tokens ou ganho de latência. Não houve
+resposta para avaliar seleção, descoberta ou chamada. Relatório agregado FAIL.
+
+O Ollama estava sem modelo residente na verificação anterior ao ensaio; não foi
+feita comparação pareada de cache/carga. O timeout do cliente não encerra o worker
+nativo, e nenhum caso seguinte foi enfileirado. **Candidato reprovado, opção não
+ativada em produção e nenhum perfil alterado.** Esse resultado não prova que as
+falhas anteriores eram causadas pela ausência de descrições.
+
 O protótipo permite no máximo oito schemas selecionados cumulativamente e três
 requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
 execução/resposta final, histórico entre turnos ou transporte remoto. Recusa seleção
@@ -555,6 +581,13 @@ Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
   garante que resposta incompleta preserva métricas/mensagem, mas não passa pelo
   decoder nem inicia descoberta seguinte. Alterações restritas ao benchmark/teste
   e documentação; perfil, engine e executor de produção não foram alterados.
+
+- Catálogo descritivo opt-in: **72 contratos offline PASS em 3,335 s**, com
+  ResourceWarning como erro; 31 links, guarda de 285 fontes e diff check PASS.
+  Contratos verificam metadados literais das 48
+  ferramentas, ausência de alias/mutação, prompt completo, parâmetros de geração
+  preservados e recusa de chamada sem schema exposto. Respostas falsas validam
+  somente o protocolo; o ensaio real acima expirou sem resposta.
 
 - Rodada de descoberta experimental: **70 contratos offline PASS em 4,064 s**,
   com ResourceWarning tratado como erro; guarda de 283 fontes e diff check PASS.
@@ -683,6 +716,12 @@ como garantia de entrada integral:
 
 ```powershell
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen3:1.7b --cases focused --ctx 4096 --threads 8 --thinking off --observe-context --repeat 1 --timeout 120 --target-seconds 30 --output reports/speed/focused-qwen3-runtime-context-rerun.json
+```
+
+Catálogo descritivo experimental (somente medição, sem integração ao App):
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen2.5:1.5b --catalog descriptions --ctx 8192 --threads 8 --cases ideas_full reminders_full arithmetic_full extract_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-descriptive-catalog-1.5b-rerun.json
 ```
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente
