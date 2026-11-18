@@ -79,7 +79,7 @@ def run_case(client, provider, inventory, prompt, case, *, target_seconds=30, ti
              thinking=None):
     from local_providers.base import Msg
     from system_prompts import LOCAL_LANGUAGE_POLICY
-    from tools.benchmark_latency import EXTRA_CASES, assess_case
+    from tools.benchmark_latency import EXTRA_CASES, assess_case, response_shape
 
     if thinking is not None and type(thinking) is not bool:
         raise ValueError('thinking must be None or a boolean')
@@ -119,12 +119,13 @@ def run_case(client, provider, inventory, prompt, case, *, target_seconds=30, ti
             response = client.post('/api/chat', json=payload, timeout=timeout_seconds)
             response.raise_for_status()
             raw = response.json()
+            request['response_shape'] = response_shape(raw)
             request.update(seconds=round(time.perf_counter() - request_started, 6))
             request.update({key: raw.get(key) for key in ('prompt_eval_count', 'prompt_eval_duration',
                 'eval_count', 'eval_duration', 'load_duration', 'done_reason', 'done')})
             if raw.get('done') is False or raw.get('done_reason') == 'length':
                 # Keep diagnostic evidence, never decode/advance an incomplete call.
-                request['incomplete_message'] = raw.get('message')
+                request['incomplete_message_shape'] = response_shape(raw)
                 row['quality_reason'] = 'incomplete_model_response'
                 raise ValueError('Incomplete or output-limited model response')
             message = provider._decode_message(raw['message'])

@@ -231,6 +231,7 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
                     'eval_count': 96, 'prompt_eval_count': 3300,
                     'prompt_eval_duration': 123000000, 'eval_duration': 456000000,
                     'load_duration': 12000000, **ending}
+                raw['message']['thinking'] = 'PRIVATE_THOUGHT_NOT_FOR_REPORT'
                 client.post.return_value.json.return_value = raw
                 with patch.object(self.provider, '_decode_message',
                                   side_effect=AssertionError('Incomplete calls must not be decoded')):
@@ -242,7 +243,11 @@ class ProgressiveBenchmarkTests(unittest.TestCase):
                 request = row['requests'][0]
                 self.assertEqual(request['eval_count'], 96)
                 self.assertEqual(request['prompt_eval_duration'], 123000000)
-                self.assertEqual(request['incomplete_message'], raw['message'])
+                self.assertEqual(request['incomplete_message_shape']['raw_tool_calls_count'], 1)
+                self.assertEqual(request['response_shape']['thinking_chars'],
+                                 len('PRIVATE_THOUGHT_NOT_FOR_REPORT'))
+                self.assertNotIn('PRIVATE_THOUGHT_NOT_FOR_REPORT', json.dumps(row))
+                self.assertNotIn('incomplete_message', request)
                 self.assertEqual(request['done'], ending['done'])
                 self.assertEqual(request['done_reason'], ending.get('done_reason'))
                 self.assertIn('error', request)

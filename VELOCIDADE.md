@@ -372,6 +372,42 @@ O primeiro pedido levou 113,189 s no processamento de prompt e 7,927 s no carreg
 segundo métricas do servidor; os seguintes reutilizaram estado/contexto. Amostra única,
 não SLA nem comparação causal. **Candidato reprovado, sem promoção**.
 
+#### Diagnóstico Qwen 3: uma ferramenta versus inventário completo
+
+Para verificar se o caminho mínimo consegue receber/decodificar uma chamada,
+foi feito um ensaio separado com **somente o schema real de `listar_tarefas`**.
+Isso é redução explícita de escopo do **benchmark**, não filtragem do inventário
+em produção. `think=false`, CPU/8 threads, temperatura 0, máximo 96 tokens e alvo
+prévio de 30 s foram mantidos. O caso focado usou prompt normal, sem identidade
+adicional, contexto 4.096 e duas entradas idênticas. O caso completo usou identidade,
+48 schemas e contexto 16.384; portanto não é comparação controlada de um único fator.
+
+| Ensaio | Tempo | Decisão | Alvo de acerto em menos de 30 s |
+|---|---:|---|---|
+| Uma ferramenta, primeira entrada | 71,373 s | `listar_tarefas`, pendentes/todas, válido | FAIL por latência |
+| Uma ferramenta, repetição idêntica | 10,201 s | Mesma chamada válida | PASS apenas desta amostra |
+| 48 ferramentas + identidade | 180,025 s | ReadTimeout, sem resposta observada | FAIL |
+
+Fontes: [Qwen 3 focado com diagnóstico estrutural](<reports/speed/focused-qwen3-17b-shape.json>) e
+[Qwen 3 com 48 ferramentas e diagnóstico](<reports/speed/full-qwen3-17b-shape.json>).
+As duas respostas focadas tinham `content` vazio, mas **uma chamada estruturada bruta**,
+que o decoder recebeu corretamente. `thinking` não estava presente como string.
+A primeira consumiu 55,446 s de avaliação do prompt, 10,012 s de geração e 4,421 s de
+carregamento; a repetição consumiu 0,299 s de prompt e 9,392 s de geração. Essa
+repetição exata evidencia estado quente/cache, não velocidade geral abaixo de 30 s.
+O conjunto focado como um todo está **reprovado**, pois a primeira amostra falhou.
+O ensaio completo foi sequencial e parou no timeout, sem retry/enfileiramento seguinte.
+
+Esse diagnóstico afasta uma falha universal de transporte/decoder de chamadas para
+essa versão/modelo, mas não explica a descoberta vazia anterior nem prova domínio de
+48 ferramentas. Os relatórios anteriores não foram modificados. Novas respostas
+registram apenas tipos, comprimentos, quantidade de chamadas e presença de tags de
+raciocínio em `response_shape`; não registram o texto do campo `thinking`. Respostas
+incompletas passam a guardar `incomplete_message_shape`, **não a mensagem bruta**.
+Os testes cobrem a ausência de texto privado nos diagnósticos/relatórios incompletos.
+Nenhum pensamento privado foi promovido a resposta pública para fazer o oráculo passar.
+Nenhuma ação foi executada ou configuração pessoal/engine alterada. **Sem promoção**.
+
 O protótipo permite no máximo oito schemas selecionados cumulativamente e três
 requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
 execução/resposta final, histórico entre turnos ou transporte remoto. Recusa seleção
@@ -431,6 +467,12 @@ Os modelos 1.5B e 3B foram baixados para o Ollama para os testes. O 7B não foi 
 Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
+
+- Diagnóstico estrutural: **64 contratos offline PASS em 2,067 s**, com
+  ResourceWarning como erro; guarda de 285 fontes e diff check PASS. Inclui validação
+  de `think=false` no benchmark direto, omissão no padrão e diagnóstico por contagens
+  sem texto privado. Mensagens incompletas com campo `thinking` de teste não vazam
+  esse conteúdo no relatório. Esta mudança de formato não reescreve arquivos antigos.
 
 - Candidato alternativo: **63 contratos offline PASS em 5,127 s**, com
   ResourceWarning como erro. A opção experimental de raciocínio valida tipo estrito,
@@ -583,6 +625,13 @@ foi feito somente para medição, não pelo instalador padrão):
 
 ```powershell
 .\.venv\Scripts\python.exe -B tools/benchmark_progressive_tools.py --model qwen3:1.7b --ctx 8192 --threads 8 --thinking off --cases ideas_full reminders_full arithmetic_full extract_full --timeout 180 --target-seconds 30 --output reports/speed/progressive-qwen3-17b-thinking-off-rerun.json
+```
+
+Diagnóstico focado versus inventário completo, com saídas novas e execução serial:
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen3:1.7b --cases focused --ctx 4096 --threads 8 --thinking off --repeat 2 --timeout 120 --target-seconds 30 --output reports/speed/focused-qwen3-17b-shape-rerun.json
+.\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen3:1.7b --cases full --identity --ctx 16384 --threads 8 --thinking off --repeat 1 --timeout 180 --target-seconds 30 --output reports/speed/full-qwen3-17b-shape-rerun.json
 ```
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente

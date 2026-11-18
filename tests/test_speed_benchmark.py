@@ -19,6 +19,26 @@ def message(args=None, *, name="listar_tarefas", calls=None, text=""):
 
 
 class SpeedBenchmarkTests(unittest.TestCase):
+    def test_response_shape_reports_counts_without_private_text(self):
+        import json
+        from tools.benchmark_latency import response_shape
+        raw = {'message': {'content': '<think>PRIVATE_REASONING</think>',
+                           'thinking': 'PRIVATE_SEPARATE_THOUGHT',
+                           'tool_calls': [{'function': {'name': 'hidden'}}]}}
+        shape = response_shape(raw)
+        self.assertEqual(shape['content_chars'], len(raw['message']['content']))
+        self.assertEqual(shape['thinking_chars'], len(raw['message']['thinking']))
+        self.assertEqual(shape['raw_tool_calls_count'], 1)
+        self.assertTrue(shape['has_reasoning_tags'])
+        serialized = json.dumps(shape)
+        self.assertNotIn('PRIVATE', serialized)
+        self.assertNotIn('hidden', serialized)
+        self.assertEqual(response_shape({'message': None}), {'message_type': 'NoneType'})
+        shape = response_shape({'message': {'content': [], 'thinking': 1, 'tool_calls': {}}})
+        self.assertIsNone(shape['content_chars'])
+        self.assertIsNone(shape['thinking_chars'])
+        self.assertIsNone(shape['raw_tool_calls_count'])
+
     def test_defaults_and_explicit_pending_filters_pass(self):
         for args in ({}, {"status": "pendentes"},
                      {"status": "pendentes", "prioridade": "todas", "tag": ""}):
@@ -101,6 +121,8 @@ class SpeedBenchmarkTests(unittest.TestCase):
             self.assertEqual(report['planned_cases'], ['arithmetic_full', 'ideas_full'])
             self.assertEqual(report['planned_repeat'], 2)
             self.assertEqual(report['wire_schema_format'], 'json-schema-lowercase-types-v1')
+            self.assertIsNone(report['thinking'])
+            self.assertNotIn('think', client.post.call_args.kwargs['json'])
 
     def test_ambiguous_transport_error_also_stops_before_remaining_requests(self):
         import json
@@ -174,12 +196,12 @@ class SpeedBenchmarkTests(unittest.TestCase):
         for ending in ({'done': False}, {'done': True, 'done_reason': 'length'}):
             with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / 'result.json'
-                raw = {'message': {'content': '42'}, 'eval_count': 96,
+                raw = {'message': {'content': '42', 'thinking': 'PRIVATE_NOT_FOR_REPORT'}, 'eval_count': 96,
                        'prompt_eval_count': 7000, 'eval_duration': 12345, **ending}
                 client = Mock()
                 client.post.return_value.json.return_value = raw
                 with patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full',
-                                        '--output', str(output)]), \
+                                        '--thinking', 'off', '--output', str(output)]), \
                         patch('httpx.Client') as factory, patch('builtins.print'), \
                         patch.object(OllamaLLM, '_decode_message',
                                      side_effect=AssertionError('Incomplete response must not be decoded')):
@@ -187,12 +209,18 @@ class SpeedBenchmarkTests(unittest.TestCase):
                     self.assertEqual(main(), 0)
                 report = json.loads(output.read_text(encoding='utf-8'))
                 self.assertFalse(report['pass'])
+                self.assertIs(report['thinking'], False)
+                self.assertIs(client.post.call_args.kwargs['json']['think'], False)
                 self.assertEqual(client.post.call_count, 1)
                 row = report['rows'][0]
+                self.assertEqual(row['response_shape']['content_chars'], 2)
                 self.assertFalse(row['quality_pass'])
                 self.assertFalse(row['pass_threshold'])
                 self.assertEqual(row['quality_reason'], 'incomplete_model_response')
-                self.assertEqual(row['incomplete_message'], raw['message'])
+                self.assertEqual(row['incomplete_message_shape']['content_chars'], 2)
+                self.assertEqual(row['response_shape']['thinking_chars'], len('PRIVATE_NOT_FOR_REPORT'))
+                self.assertNotIn('PRIVATE_NOT_FOR_REPORT', json.dumps(row))
+                self.assertNotIn('incomplete_message', row)
                 self.assertEqual(row['eval_count'], 96)
                 self.assertEqual(row['prompt_eval_count'], 7000)
                 self.assertEqual(row['eval_duration'], 12345)

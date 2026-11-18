@@ -18,6 +18,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+def response_shape(raw):
+    """Record structural diagnostics, never raw reasoning or its text fragments."""
+    message = raw.get('message')
+    if not isinstance(message, dict):
+        return {'message_type': type(message).__name__}
+    content = message.get('content')
+    thinking = message.get('thinking')
+    calls = message.get('tool_calls')
+    return {'message_type': 'dict', 'content_type': type(content).__name__,
+            'content_chars': len(content) if isinstance(content, str) else None,
+            'thinking_chars': len(thinking) if isinstance(thinking, str) else None,
+            'raw_tool_calls_count': len(calls) if isinstance(calls, list) else None,
+            'has_reasoning_tags': (any(tag in content.lower() for tag in
+                ('<think>', '<thinking>', '<analysis>')) if isinstance(content, str) else False)}
+
+
 def assess_decision(message, tools, expected=None):
     """Check this synthetic task, not merely permissive schema acceptance.
 
@@ -99,6 +115,8 @@ def main():
                         help='Per-request acceptance threshold, including load and prompt evaluation')
     parser.add_argument('--ctx', type=int, default=4096)
     parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--thinking', choices=('default', 'on', 'off'), default='default',
+                        help='Experimental native think flag; default omits the field')
     parser.add_argument('--compact', action='store_true', help='Use candidate compact wording; policies remain.')
     parser.add_argument('--identity', action='store_true', help='Include the actual host runtime identity snapshot.')
     parser.add_argument('--repeat', type=int, default=1)
@@ -108,6 +126,7 @@ def main():
     if (not math.isfinite(args.target_seconds) or not math.isfinite(args.timeout)
             or args.target_seconds <= 0 or args.timeout <= 0 or args.repeat < 1):
         parser.error('target-seconds, timeout and repeat must be finite and positive')
+    thinking = {'default': None, 'on': True, 'off': False}[args.thinking]
     output = ROOT / args.output
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='jarvis-speed-') as temporary:
@@ -129,6 +148,7 @@ def main():
                 data = {'scope': 'Synthetic HTTP model decisions only; no tools dispatched, no personal data, no audio.',
                         'context': args.ctx, 'threads': args.threads, 'compact': args.compact,
                         'identity': args.identity, 'target_seconds': args.target_seconds,
+                        'thinking': thinking,
                         'wire_schema_format': 'json-schema-lowercase-types-v1',
                         'planned_cases': list(args.cases), 'planned_models': list(args.models),
                         'planned_repeat': args.repeat,
@@ -166,6 +186,8 @@ def main():
                                 payload = provider._build_payload([Msg(role='system', text=prompt),
                                     Msg(role='system', text=LOCAL_LANGUAGE_POLICY), Msg(role='user', text=text)],
                                     tools, temperature=0, max_tokens=96, stream=False)
+                                if thinking is not None:
+                                    payload['think'] = thinking
                                 row = {'model': model, 'case': case, 'repeat': repeat, 'tools': len(tools),
                                        'system_chars': len(prompt), 'payload_chars': len(json.dumps(payload, ensure_ascii=False))}
                                 started = time.perf_counter()
@@ -173,10 +195,11 @@ def main():
                                     response = client.post('/api/chat', json=payload)
                                     response.raise_for_status()
                                     raw = response.json()
+                                    row['response_shape'] = response_shape(raw)
                                     row.update({k: raw.get(k) for k in ('done', 'done_reason', 'prompt_eval_count',
                                         'prompt_eval_duration', 'eval_count', 'eval_duration', 'load_duration')})
                                     if raw.get('done') is False or raw.get('done_reason') == 'length':
-                                        row['incomplete_message'] = raw.get('message')
+                                        row['incomplete_message_shape'] = response_shape(raw)
                                         row['quality_reason'] = 'incomplete_model_response'
                                         raise ValueError('Incomplete or output-limited model response')
                                     message = provider._decode_message(raw['message'])
