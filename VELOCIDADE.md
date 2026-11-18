@@ -444,6 +444,47 @@ O caso antigo de 48 ferramentas/4.096 com 2.050 tokens processados não demonstr
 que todas as instruções/schemas couberam; tampouco prova sozinho truncamento.
 Não foi cortada nenhuma política para tentar obter PASS. Nenhum perfil foi aplicado.
 
+#### Aquecer o prefixo completo: custo separado e erro de filtro impedem promoção
+
+O aquecimento atual do provedor faz uma requisição `Hello` com cinco tokens; isso
+não prepara o prompt e os schemas reais. Foi acrescentado **somente ao benchmark**
+`--prime-prefix`, desativado por padrão: conserva mensagens de sistema, identidade,
+schemas das 48 ferramentas e recursos; troca apenas a entrada sintética por uma
+mensagem de preparação e limita a geração a um token. A resposta é descartada sem
+interpretar chamadas, obter recibos ou executar ferramentas. Um término por limite
+é esperado **apenas nessa preparação**, nunca aceito como resposta completa da tarefa.
+
+Critérios definidos antes da execução: preparação em menos de **180 s** e cada
+pedido distinto correto em menos de **30 s**. O relatório agregado exige ambos,
+todos os casos planejados e todos os modelos. Falha/incompletude na preparação
+impede os pedidos seguintes, sem retry. Uma preparação concluída mas lenta permite
+medir as decisões, porém continua reprovando o agregado; seu custo não desaparece.
+
+No [ensaio com prefixo completo preparado](<reports/speed/full-prefix-prepared-1.5b.json>),
+Qwen 2.5 1.5B, CPU/8 threads, contexto 16.384, temperatura 0, prompt normal com
+identidade e 48 schemas, a preparação custou **275,418 s**: 7.681 tokens processados,
+267,223 s de avaliação do prompt e 7,970 s de carga. Critério de partida FAIL.
+Depois, sem reutilizar a entrada da preparação:
+
+| Caso distinto | HTTP | Qualidade e alvo de 30 s |
+|---|---:|---|
+| Ideias | 8,364 s | `listar_ideias {}`: PASS |
+| Lembretes ativos | 10,353 s | `apenas_ativos=false`: FAIL, filtro contrário ao pedido |
+| Aritmética | 4,077 s | `42`: PASS |
+| Extração | 8,903 s | JSON Aurora: PASS |
+
+**Agregado FAIL: preparação lenta e somente 3/4 decisões corretas.** A avaliação do
+prompt nos quatro pedidos foi de 2,020 a 5,953 s, consistente com reaproveitamento
+parcial de prefixo, mas não houve controle pareado para atribuição causal. Os pedidos
+não acumulam histórico: não é uma conversa, nem mede execução de ferramenta, resposta
+final, GUI, voz ou manutenção do cache após outra sessão. Contagens de tokens não
+provam retenção de entrada. Não foi aquecido nenhum contexto pessoal. Não foi mudado
+o aquecimento real, o perfil pessoal nem o critério de qualidade para aceitar o erro.
+Validação desta rodada: **76 contratos offline PASS em 3,403 s**, com ResourceWarning
+como erro; 32 links, evidência original, guarda de 285 fontes e diff check PASS.
+Os contratos verificam políticas/schemas/recursos idênticos, descarte de conteúdo,
+partida lenta reprovando o agregado e parada após preparação de resultado incerto.
+
 #### Catálogo completo com descrições: hipótese testada, sem promoção
 
 O seletor experimental original oferecia os 48 nomes, mas não suas descrições antes
@@ -716,6 +757,13 @@ como garantia de entrada integral:
 
 ```powershell
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen3:1.7b --cases focused --ctx 4096 --threads 8 --thinking off --observe-context --repeat 1 --timeout 120 --target-seconds 30 --output reports/speed/focused-qwen3-runtime-context-rerun.json
+```
+
+Preparação completa experimental (somente medição, preserva políticas e schemas;
+limites de partida e pedidos avaliados separadamente; use outro arquivo de saída):
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen2.5:1.5b --cases ideas_full reminders_full arithmetic_full extract_full --identity --ctx 16384 --threads 8 --prime-prefix --startup-target-seconds 180 --repeat 1 --timeout 300 --target-seconds 30 --output reports/speed/full-prefix-prepared-1.5b-repro.json
 ```
 
 Catálogo descritivo experimental (somente medição, sem integração ao App):

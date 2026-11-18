@@ -19,6 +19,99 @@ def message(args=None, *, name="listar_tarefas", calls=None, text=""):
 
 
 class SpeedBenchmarkTests(unittest.TestCase):
+    def test_prefix_preparation_preserves_policies_schemas_and_resources_without_retaining_output(self):
+        from copy import deepcopy
+        import json
+        from unittest.mock import Mock
+        from tools.benchmark_latency import prime_prefix
+        payload = {'model': 'synthetic', 'messages': [
+            {'role': 'system', 'content': 'FULL POLICY'}, {'role': 'user', 'content': 'UNSEEN TASK'}],
+            'tools': TOOLS, 'think': False, 'options': {'num_ctx': 16384, 'num_thread': 8,
+                                                       'num_predict': 96, 'temperature': 0}}
+        before = deepcopy(payload)
+        client = Mock()
+        client.post.return_value.json.return_value = {'done': True, 'done_reason': 'length',
+            'message': {'content': 'PRIVATE_DISCARDED', 'thinking': 'PRIVATE_REASONING',
+                        'tool_calls': [{'function': {'name': 'NEVER_DISPATCH'}}]}}
+        row = prime_prefix(client, payload)
+        sent = client.post.call_args.kwargs['json']
+        self.assertEqual(payload, before)
+        self.assertEqual(sent['tools'], before['tools'])
+        self.assertEqual(sent['messages'][0], before['messages'][0])
+        self.assertNotEqual(sent['messages'][-1], before['messages'][-1])
+        self.assertEqual(sent['options'], {**before['options'], 'num_predict': 1})
+        self.assertIs(sent['think'], False)
+        self.assertTrue(row['complete'])
+        self.assertNotIn('PRIVATE', json.dumps(row))
+        self.assertNotIn('NEVER_DISPATCH', json.dumps(row))
+        self.assertEqual(client.post.call_count, 1)
+
+    def test_prefix_cli_stops_after_uncertain_preparation_and_cleans_fixture(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        import httpx
+        from tools.benchmark_latency import main
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.json'
+            client = Mock()
+            client.post.side_effect = httpx.ReadTimeout('synthetic timeout')
+            with patch('sys.argv', ['benchmark', '--cases', 'ideas_full', 'arithmetic_full',
+                                    '--prime-prefix', '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            self.assertFalse(report['pass'])
+            self.assertEqual(report['rows'], [])
+            self.assertEqual(report['stop_reason'], 'prefix_preparation_failed')
+            self.assertEqual(len(report['preparations']), 1)
+            self.assertFalse(report['preparations'][0]['complete'])
+            self.assertEqual(client.post.call_count, 1)
+
+    def test_prefix_cli_separates_startup_budget_and_never_changes_task_or_oracle(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        from tools.benchmark_latency import main
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.json'
+            client = Mock()
+            client.post.return_value.json.return_value = {'done': True, 'message': {'content': '42'}}
+            with patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full', '--prime-prefix',
+                                    '--startup-target-seconds', '1', '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'), \
+                    patch('tools.benchmark_latency.time.perf_counter', side_effect=[0, 2, 2, 3]):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            self.assertFalse(report['pass'])  # startup target failed despite correct fast decision
+            self.assertFalse(report['preparations'][0]['pass_threshold'])
+            self.assertTrue(report['rows'][0]['pass_threshold'])
+            self.assertEqual(report['rows'][0]['seconds'], 1)
+            first, second = [call.kwargs['json'] for call in client.post.call_args_list]
+            self.assertEqual(first['tools'], second['tools'])
+            self.assertEqual(len(second['tools']), 48)
+            self.assertEqual(first['messages'][:-1], second['messages'][:-1])
+            self.assertIn('17', second['messages'][-1]['content'])
+            self.assertEqual(second['options']['num_predict'], 96)
+            self.assertEqual(client.post.call_count, 2)
+
+    def test_prefix_rejects_mixed_inventory_cases_and_invalid_startup_limits_before_io(self):
+        from unittest.mock import patch
+        from tools.benchmark_latency import main
+        for flags in (['--prime-prefix', '--cases', 'text'],
+                      ['--prime-prefix', '--cases', 'full', 'focused'],
+                      ['--startup-target-seconds', 'nan'], ['--startup-target-seconds', '0']):
+            with self.subTest(flags=flags), patch('sys.argv', ['benchmark', *flags]), \
+                    patch('sys.stderr'), patch('httpx.Client') as factory:
+                with self.assertRaises(SystemExit) as caught:
+                    main()
+                self.assertEqual(caught.exception.code, 2)
+                factory.assert_not_called()
+
     def test_response_shape_reports_counts_without_private_text(self):
         import json
         from tools.benchmark_latency import response_shape

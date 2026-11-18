@@ -152,6 +152,42 @@ def assess_case(message, tools, case, expected=None):
     return True, 'ok'
 
 
+def prime_prefix(client, payload, *, target_seconds=180):
+    """Experimental prefix preparation only; no decoding, receipts or dispatch.
+
+    Keeps system messages and complete wire schemas. Replaces only the current
+    synthetic user input; one generated token is discarded without interpretation.
+    Startup cost must be accepted separately, never hidden inside a warm SLA.
+    """
+    from copy import deepcopy
+    prepared = deepcopy(payload)
+    if not prepared.get('messages') or prepared['messages'][-1].get('role') != 'user':
+        raise ValueError('Prefix preparation requires a final synthetic user message')
+    prepared['messages'][-1] = {'role': 'user', 'content': 'Preparação sintética; responda apenas OK, sem executar ações.'}
+    prepared.setdefault('options', {})['num_predict'] = 1
+    row = {'scope': 'Discarded synthetic prefix preparation; no decoding or dispatch.',
+           'target_seconds': target_seconds, 'max_output_tokens': 1,
+           'payload_chars': len(json.dumps(prepared, ensure_ascii=False)),
+           'complete': False, 'pass_threshold': False}
+    started = time.perf_counter()
+    try:
+        response = client.post('/api/chat', json=prepared)
+        response.raise_for_status()
+        raw = response.json()
+        row['response_shape'] = response_shape(raw)
+        row.update({key: raw.get(key) for key in ('done', 'done_reason', 'prompt_eval_count',
+            'prompt_eval_duration', 'eval_count', 'eval_duration', 'load_duration')})
+        # Output-limit endings are expected ONLY for preparation, never a decision PASS.
+        row['complete'] = raw.get('done') is True
+        if not row['complete']:
+            row['error'] = 'Incomplete prefix preparation'
+    except Exception as exc:
+        row['error'] = type(exc).__name__ + ': ' + str(exc)
+    row['seconds'] = round(time.perf_counter() - started, 6)
+    row['pass_threshold'] = row['complete'] and row['seconds'] < target_seconds
+    return row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--models', nargs='+', default=['qwen2.5:7b'])
@@ -167,6 +203,10 @@ def main():
     parser.add_argument('--identity', action='store_true', help='Include the actual host runtime identity snapshot.')
     parser.add_argument('--observe-context', action='store_true',
                         help='Read selected model context from /api/ps after a response; does not prove input retention.')
+    parser.add_argument('--prime-prefix', action='store_true',
+                        help='Experimental full-prefix preparation, cost and output discarded separately; full inventory cases only')
+    parser.add_argument('--startup-target-seconds', type=float, default=180,
+                        help='Separate acceptance limit for experimental prefix preparation')
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--output', default='reports/speed/baseline.json')
@@ -174,6 +214,10 @@ def main():
     if (not math.isfinite(args.target_seconds) or not math.isfinite(args.timeout)
             or args.target_seconds <= 0 or args.timeout <= 0 or args.repeat < 1):
         parser.error('target-seconds, timeout and repeat must be finite and positive')
+    if not math.isfinite(args.startup_target_seconds) or args.startup_target_seconds <= 0:
+        parser.error('startup-target-seconds must be finite and positive')
+    if args.prime_prefix and any(case not in ('full', *EXTRA_CASES) for case in args.cases):
+        parser.error('prime-prefix requires the same full inventory for every planned case')
     thinking = {'default': None, 'on': True, 'off': False}[args.thinking]
     output = ROOT / args.output
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -197,7 +241,8 @@ def main():
                         'context': args.ctx, 'threads': args.threads, 'compact': args.compact,
                         'identity': args.identity, 'target_seconds': args.target_seconds,
                         'observe_context': args.observe_context,
-                        'thinking': thinking,
+                        'thinking': thinking, 'prime_prefix': args.prime_prefix,
+                        'startup_target_seconds': args.startup_target_seconds, 'preparations': [],
                         'wire_schema_format': 'json-schema-lowercase-types-v1',
                         'planned_cases': list(args.cases), 'planned_models': list(args.models),
                         'planned_repeat': args.repeat,
@@ -208,6 +253,7 @@ def main():
                         provider = OllamaLLM({'model': model, 'native_api': True,
                             'num_ctx': args.ctx, 'num_thread': args.threads, 'num_gpu': 0,
                             'keep_alive': '10m'})
+                        prepared_model = False
                         for repeat in range(args.repeat):
                             for case in args.cases:
                                 text = 'Responda apenas: OK'
@@ -237,6 +283,17 @@ def main():
                                     tools, temperature=0, max_tokens=96, stream=False)
                                 if thinking is not None:
                                     payload['think'] = thinking
+                                if args.prime_prefix and not prepared_model:
+                                    preparation = prime_prefix(client, payload, target_seconds=args.startup_target_seconds)
+                                    preparation['model'] = model
+                                    data['preparations'].append(preparation)
+                                    prepared_model = True
+                                    output.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
+                                    print(json.dumps({'preparation': preparation}, ensure_ascii=False), flush=True)
+                                    if not preparation['complete']:
+                                        data['stop_reason'] = 'prefix_preparation_failed'
+                                        output.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
+                                        return 0  # no request may queue behind uncertain preparation work
                                 row = {'model': model, 'case': case, 'repeat': repeat, 'tools': len(tools),
                                        'system_chars': len(prompt), 'payload_chars': len(json.dumps(payload, ensure_ascii=False))}
                                 started = time.perf_counter()
@@ -283,7 +340,8 @@ def main():
                                 row['pass_threshold'] = bool(row['quality_pass'] and row['seconds'] < args.target_seconds)
                                 rows.append(row)
                                 expected_rows = len(args.models) * args.repeat * len(args.cases)
-                                data['pass'] = len(rows) == expected_rows and all(r['pass_threshold'] for r in rows)
+                                data['pass'] = (len(rows) == expected_rows and all(r['pass_threshold'] for r in rows)
+                                                and all(p['pass_threshold'] for p in data['preparations']))
                                 output.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
                                 print(json.dumps(row, ensure_ascii=False), flush=True)
                                 if data.get('stopped_after_transport_error'):
