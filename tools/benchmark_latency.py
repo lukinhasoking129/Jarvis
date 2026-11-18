@@ -34,6 +34,52 @@ def response_shape(raw):
                 ('<think>', '<thinking>', '<analysis>')) if isinstance(content, str) else False)}
 
 
+def context_observation(raw, payload, runtime=None):
+    """Numeric observations only; processed tokens cannot prove retained input.
+
+    Ollama may count a prompt after truncation. Even a positive remaining budget
+    is NOT proof that the entire serialized input (or its policies) was retained.
+    """
+    def nonnegative_int(value):
+        return value if type(value) is int and value >= 0 else None
+
+    options = payload.get('options', {})
+    requested = nonnegative_int(options.get('num_ctx'))
+    prompt = nonnegative_int(raw.get('prompt_eval_count'))
+    generated = nonnegative_int(raw.get('eval_count'))
+    output_limit = nonnegative_int(options.get('num_predict'))
+    observed = nonnegative_int((runtime or {}).get('context_length'))
+    reference = observed if observed and observed > 0 else requested
+    result = {'requested_context_tokens': requested, 'runtime_context_tokens': observed,
+              'processed_prompt_tokens': prompt, 'generated_tokens': generated,
+              'requested_output_limit': output_limit,
+              'input_retention': 'unknown', 'truncation_proven': False}
+    if requested is not None and observed is not None:
+        result['runtime_matches_requested'] = observed == requested
+    if reference and prompt is not None:
+        result['context_reference'] = 'runtime' if observed else 'request_only'
+        result['prompt_at_or_above_context'] = prompt >= reference
+        result['remaining_after_processed_prompt'] = reference - prompt
+        if output_limit is not None:
+            result['processed_prompt_plus_output_limit_exceeds_context'] = prompt + output_limit > reference
+    return result
+
+
+def observe_runtime(client, model):
+    """Read only the selected resident model's numeric context, never prompts."""
+    response = client.get('/api/ps', timeout=5)
+    response.raise_for_status()
+    models = response.json().get('models')
+    if not isinstance(models, list):
+        raise ValueError('Invalid runtime model list')
+    for item in models:
+        if isinstance(item, dict) and model in (item.get('name'), item.get('model')):
+            # Deliberately omit other model identities, paths and arbitrary fields.
+            return {key: item[key] for key in ('context_length', 'size_vram')
+                    if type(item.get(key)) is int and item[key] >= 0}
+    return {}
+
+
 def assess_decision(message, tools, expected=None):
     """Check this synthetic task, not merely permissive schema acceptance.
 
@@ -119,6 +165,8 @@ def main():
                         help='Experimental native think flag; default omits the field')
     parser.add_argument('--compact', action='store_true', help='Use candidate compact wording; policies remain.')
     parser.add_argument('--identity', action='store_true', help='Include the actual host runtime identity snapshot.')
+    parser.add_argument('--observe-context', action='store_true',
+                        help='Read selected model context from /api/ps after a response; does not prove input retention.')
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--output', default='reports/speed/baseline.json')
@@ -148,6 +196,7 @@ def main():
                 data = {'scope': 'Synthetic HTTP model decisions only; no tools dispatched, no personal data, no audio.',
                         'context': args.ctx, 'threads': args.threads, 'compact': args.compact,
                         'identity': args.identity, 'target_seconds': args.target_seconds,
+                        'observe_context': args.observe_context,
                         'thinking': thinking,
                         'wire_schema_format': 'json-schema-lowercase-types-v1',
                         'planned_cases': list(args.cases), 'planned_models': list(args.models),
@@ -191,11 +240,25 @@ def main():
                                 row = {'model': model, 'case': case, 'repeat': repeat, 'tools': len(tools),
                                        'system_chars': len(prompt), 'payload_chars': len(json.dumps(payload, ensure_ascii=False))}
                                 started = time.perf_counter()
+                                response_seconds = None
                                 try:
                                     response = client.post('/api/chat', json=payload)
                                     response.raise_for_status()
                                     raw = response.json()
+                                    response_seconds = time.perf_counter() - started
                                     row['response_shape'] = response_shape(raw)
+                                    runtime = None
+                                    if args.observe_context:
+                                        observation_started = time.perf_counter()
+                                        try:
+                                            runtime = observe_runtime(client, model)
+                                        except Exception as exc:
+                                            # Auxiliary diagnostics must not change the model oracle.
+                                            row['context_observation_error'] = type(exc).__name__
+                                        finally:
+                                            row['context_observation_seconds'] = round(
+                                                time.perf_counter() - observation_started, 6)
+                                    row['context_observation'] = context_observation(raw, payload, runtime)
                                     row.update({k: raw.get(k) for k in ('done', 'done_reason', 'prompt_eval_count',
                                         'prompt_eval_duration', 'eval_count', 'eval_duration', 'load_duration')})
                                     if raw.get('done') is False or raw.get('done_reason') == 'length':
@@ -215,7 +278,8 @@ def main():
                                         data['stop_reason'] = row['error']
                                         if isinstance(exc, httpx.TimeoutException):
                                             data['stopped_after_timeout'] = True
-                                row['seconds'] = round(time.perf_counter() - started, 3)
+                                row['seconds'] = round(response_seconds if response_seconds is not None
+                                                       else time.perf_counter() - started, 3)
                                 row['pass_threshold'] = bool(row['quality_pass'] and row['seconds'] < args.target_seconds)
                                 rows.append(row)
                                 expected_rows = len(args.models) * args.repeat * len(args.cases)

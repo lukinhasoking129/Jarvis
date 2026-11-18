@@ -39,6 +39,58 @@ class SpeedBenchmarkTests(unittest.TestCase):
         self.assertIsNone(shape['thinking_chars'])
         self.assertIsNone(shape['raw_tool_calls_count'])
 
+    def test_context_counts_do_not_prove_input_retention(self):
+        from tools.benchmark_latency import context_observation
+        payload = {'options': {'num_ctx': 4096, 'num_predict': 96}}
+        result = context_observation({'prompt_eval_count': 2050, 'eval_count': 27}, payload,
+                                     {'context_length': 4096})
+        self.assertEqual(result['remaining_after_processed_prompt'], 2046)
+        self.assertTrue(result['runtime_matches_requested'])
+        self.assertFalse(result['prompt_at_or_above_context'])
+        self.assertEqual(result['input_retention'], 'unknown')
+        self.assertFalse(result['truncation_proven'])
+        self.assertFalse(result['processed_prompt_plus_output_limit_exceeds_context'])
+
+    def test_context_observation_flags_runtime_mismatch_and_output_pressure(self):
+        from tools.benchmark_latency import context_observation
+        result = context_observation({'prompt_eval_count': 2040},
+                                     {'options': {'num_ctx': 4096, 'num_predict': 96}},
+                                     {'context_length': 2048})
+        self.assertFalse(result['runtime_matches_requested'])
+        self.assertEqual(result['context_reference'], 'runtime')
+        self.assertTrue(result['processed_prompt_plus_output_limit_exceeds_context'])
+        self.assertEqual(result['remaining_after_processed_prompt'], 8)
+        result = context_observation({'prompt_eval_count': 4096}, {'options': {'num_ctx': 4096}})
+        self.assertTrue(result['prompt_at_or_above_context'])
+        self.assertEqual(result['context_reference'], 'request_only')
+        self.assertFalse(result['truncation_proven'])
+
+    def test_context_observation_rejects_boolean_negative_and_noninteger_metrics(self):
+        from tools.benchmark_latency import context_observation
+        for bad in (True, -1, '4096', 4096.0, None):
+            result = context_observation({'prompt_eval_count': bad, 'eval_count': bad},
+                                         {'options': {'num_ctx': bad, 'num_predict': bad}},
+                                         {'context_length': bad})
+            self.assertIsNone(result['processed_prompt_tokens'])
+            self.assertIsNone(result['runtime_context_tokens'])
+            self.assertIsNone(result['requested_context_tokens'])
+            self.assertNotIn('remaining_after_processed_prompt', result)
+
+    def test_runtime_observer_excludes_other_models_and_arbitrary_fields(self):
+        import json
+        from unittest.mock import Mock
+        from tools.benchmark_latency import observe_runtime
+        client = Mock()
+        client.get.return_value.json.return_value = {'models': [
+            {'name': 'PRIVATE_OTHER_MODEL', 'context_length': 999},
+            {'model': 'chosen', 'context_length': 4096, 'size_vram': 0,
+             'secret': 'PRIVATE_FIELD', 'path': 'PRIVATE_PATH'}]}
+        observed = observe_runtime(client, 'chosen')
+        self.assertEqual(observed, {'context_length': 4096, 'size_vram': 0})
+        self.assertNotIn('PRIVATE', json.dumps(observed))
+        client.get.assert_called_once_with('/api/ps', timeout=5)
+        self.assertEqual(observe_runtime(client, 'absent'), {})
+
     def test_defaults_and_explicit_pending_filters_pass(self):
         for args in ({}, {"status": "pendentes"},
                      {"status": "pendentes", "prioridade": "todas", "tag": ""}):
@@ -181,10 +233,73 @@ class SpeedBenchmarkTests(unittest.TestCase):
             self.assertFalse(fixtures[0]._cleanups)
             self.assertIsNone(fixtures[0]._asyncioRunner._loop)
             self.assertTrue(report['pass'])
+            client.get.assert_not_called()
             for row in report['rows']:
                 self.assertTrue(row['quality_pass'])
                 self.assertTrue(row['pass_threshold'])
                 self.assertEqual(row['tools'], 48)
+
+    def test_optional_runtime_context_is_recorded_without_changing_payload(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        from tools.benchmark_latency import main
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.json'
+            client = Mock()
+            client.post.return_value.json.return_value = {
+                'message': {'content': '42'}, 'prompt_eval_count': 1529}
+            client.get.return_value.json.return_value = {'models': [
+                {'name': 'synthetic', 'context_length': 4096, 'secret': 'PRIVATE_MODEL_METADATA'}]}
+            with patch('sys.argv', ['benchmark', '--models', 'synthetic', '--cases',
+                                    'arithmetic_full', '--observe-context', '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            self.assertTrue(report['observe_context'])
+            observation = report['rows'][0]['context_observation']
+            self.assertTrue(observation['runtime_matches_requested'])
+            self.assertEqual(observation['runtime_context_tokens'], 4096)
+            self.assertEqual(observation['input_retention'], 'unknown')
+            self.assertNotIn('PRIVATE_MODEL_METADATA', json.dumps(report))
+            payload = client.post.call_args.kwargs['json']
+            self.assertEqual(payload['options']['num_ctx'], 4096)
+            self.assertEqual(len(payload['tools']), 48)
+            self.assertNotIn('observe_context', payload)
+            client.get.assert_called_once_with('/api/ps', timeout=5)
+            self.assertEqual(client.post.call_count, 1)
+
+    def test_optional_context_probe_failure_does_not_change_oracle_or_request_time(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        import httpx
+        from tools.benchmark_latency import main
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.json'
+            client = Mock()
+            client.post.return_value.json.return_value = {
+                'message': {'content': '42'}, 'prompt_eval_count': 1529}
+            client.get.side_effect = httpx.ReadTimeout('PRIVATE_DIAGNOSTIC_ERROR')
+            with patch('sys.argv', ['benchmark', '--cases', 'arithmetic_full',
+                                    '--observe-context', '--output', str(output)]), \
+                    patch('httpx.Client') as factory, patch('builtins.print'), \
+                    patch('tools.benchmark_latency.time.perf_counter', side_effect=[0, 1, 1, 8]):
+                factory.return_value.__enter__.return_value = client
+                self.assertEqual(main(), 0)
+            report = json.loads(output.read_text(encoding='utf-8'))
+            row = report['rows'][0]
+            self.assertTrue(report['pass'])
+            self.assertEqual(row['seconds'], 1)
+            self.assertEqual(row['context_observation_seconds'], 7)
+            self.assertEqual(row['context_observation_error'], 'ReadTimeout')
+            self.assertNotIn('PRIVATE_DIAGNOSTIC_ERROR', json.dumps(report))
+            self.assertEqual(row['context_observation']['context_reference'], 'request_only')
+            client.get.assert_called_once_with('/api/ps', timeout=5)
+            self.assertEqual(client.post.call_count, 1)
 
     def test_incomplete_or_output_limited_responses_cannot_pass_even_with_correct_text(self):
         import json

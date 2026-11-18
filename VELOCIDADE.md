@@ -408,6 +408,42 @@ Os testes cobrem a ausência de texto privado nos diagnósticos/relatórios inco
 Nenhum pensamento privado foi promovido a resposta pública para fazer o oráculo passar.
 Nenhuma ação foi executada ou configuração pessoal/engine alterada. **Sem promoção**.
 
+#### Contexto solicitado versus contexto observado no servidor
+
+Foi acrescentado `--observe-context` ao benchmark direto. Após uma resposta HTTP,
+consulta `/api/ps` somente para o modelo ensaiado e registra contexto numérico;
+metadados de outros modelos/caminhos não entram no relatório. A consulta é opcional,
+tem timeout de 5 s e não muda schemas, prompt, permissões ou oráculo. Falha no
+diagnóstico não causa retry nem reprova uma resposta correta. Seu tempo é separado
+em `context_observation_seconds`; `seconds` mede até a resposta JSON do modelo,
+sem incluir essa consulta auxiliar. Não é latência de execução/resposta final da GUI.
+
+No [ensaio com tempos separados](<reports/speed/focused-qwen3-runtime-context-separated.json>),
+Qwen 3 1.7B, CPU/8 threads, `think=false`, uma ferramenta e contexto solicitado 4.096:
+
+- Servidor informou **4.096 tokens de contexto**, igual ao pedido.
+- Prompt processado: **1.529 tokens**; saída: **32 tokens**, limite solicitado 96.
+- Diferença aritmética entre contexto e prompt processado: **2.567 tokens**.
+- Decisão `listar_tarefas` válida, mas **62,284 s**, portanto FAIL no alvo de 30 s.
+- Consulta auxiliar de contexto: **0,088497 s**, fora desses 62,284 s.
+- Avaliação do prompt: 47,923 s; geração: 7,771 s; carregamento: 6,162 s.
+
+O [primeiro ensaio exploratório](<reports/speed/focused-qwen3-runtime-context.json>)
+registrou 61,535 s e os mesmos números de contexto/prompt, mas seu tempo ainda incluía
+a consulta auxiliar; foi preservado sem alteração, não reclassificado retroativamente.
+Os relatórios informam tempo de carregamento em ambos os casos; isso não isola
+estado do cache/carga nem constitui uma nova configuração aprovada.
+
+**Limite importante:** `prompt_eval_count` descreve o prompt processado, que pode já
+ter sido truncado pelo servidor. Mesmo com contagem abaixo do limite e contexto do
+runtime igual ao solicitado, a retenção integral da entrada continua **desconhecida**.
+O diagnóstico marca `input_retention=unknown` e `truncation_proven=false` (ausência de
+prova, não garantia de ausência). Saturação ou soma prompt+limite de saída acima do
+contexto são sinais de pressão, não prova isolada de qual trecho foi perdido.
+O caso antigo de 48 ferramentas/4.096 com 2.050 tokens processados não demonstra
+que todas as instruções/schemas couberam; tampouco prova sozinho truncamento.
+Não foi cortada nenhuma política para tentar obter PASS. Nenhum perfil foi aplicado.
+
 O protótipo permite no máximo oito schemas selecionados cumulativamente e três
 requisições por caso. Portanto, não comprova fluxos que dependam de mais ferramentas,
 execução/resposta final, histórico entre turnos ou transporte remoto. Recusa seleção
@@ -467,6 +503,14 @@ Os modelos 1.5B e 3B foram baixados para o Ollama para os testes. O 7B não foi 
 Nenhum deles foi aplicado ao perfil pessoal por este trabalho.
 
 ## Validação de código
+
+- Observabilidade de contexto: **70 contratos offline PASS em 2,882 s**, com
+  ResourceWarning como erro; 30 links, guarda de 285 fontes e diff check PASS.
+  Contratos adicionais cobrem diferença entre orçamento
+  solicitado/runtime e retenção desconhecida, métricas inválidas (inclusive bool),
+  pressão de saída, exclusão de metadados privados, consulta opt-in, erro auxiliar
+  sem retry e tempo de diagnóstico separado do tempo HTTP do modelo. O provider e
+  as permissões de produção não foram alterados por esse diagnóstico.
 
 - Diagnóstico estrutural: **64 contratos offline PASS em 2,067 s**, com
   ResourceWarning como erro; guarda de 285 fontes e diff check PASS. Inclui validação
@@ -632,6 +676,13 @@ Diagnóstico focado versus inventário completo, com saídas novas e execução 
 ```powershell
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen3:1.7b --cases focused --ctx 4096 --threads 8 --thinking off --repeat 2 --timeout 120 --target-seconds 30 --output reports/speed/focused-qwen3-17b-shape-rerun.json
 .\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen3:1.7b --cases full --identity --ctx 16384 --threads 8 --thinking off --repeat 1 --timeout 180 --target-seconds 30 --output reports/speed/full-qwen3-17b-shape-rerun.json
+```
+
+Observar o contexto residente depois de uma resposta, sem tratar contagem de tokens
+como garantia de entrada integral:
+
+```powershell
+.\.venv\Scripts\python.exe -B tools/benchmark_latency.py --models qwen3:1.7b --cases focused --ctx 4096 --threads 8 --thinking off --observe-context --repeat 1 --timeout 120 --target-seconds 30 --output reports/speed/focused-qwen3-runtime-context-rerun.json
 ```
 
 Os relatórios ficam fora do Git por política de versionamento. Execute novamente
