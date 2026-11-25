@@ -84,6 +84,35 @@ def _load_config():
     return -23.55, -46.63, 'São Paulo, BR'
 
 
+class _SourceBackoff:
+    """Retry schedule for sensor sources that are unavailable on this machine.
+
+    Each failure doubles the wait (30 s, 60 s, 120 s...) up to 600 s; a success
+    resets the source. The clock is injected so tests never sleep.
+    """
+    BASE_S = 30.0
+    MAX_S = 600.0
+
+    def __init__(self, clock):
+        self._clock = clock
+        self._failures: dict = {}
+        self._retry_at: dict = {}
+
+    def ready(self, source: str) -> bool:
+        retry_at = self._retry_at.get(source)
+        return retry_at is None or self._clock() >= retry_at
+
+    def failed(self, source: str) -> None:
+        count = self._failures.get(source, 0) + 1
+        self._failures[source] = count
+        delay = min(self.BASE_S * (2 ** (count - 1)), self.MAX_S)
+        self._retry_at[source] = self._clock() + delay
+
+    def succeeded(self, source: str) -> None:
+        self._failures.pop(source, None)
+        self._retry_at.pop(source, None)
+
+
 class SystemMetrics:
     """Background collector for system metrics.
     
@@ -119,7 +148,10 @@ class SystemMetrics:
         self._libre_warned = False
         self._device_detected = False
         self._battery_warned = False
-        
+        self._clock = time.monotonic
+        self._sources = _SourceBackoff(lambda: self._clock())
+        self._nvml_inited = False
+
     def start(self):
         """Start the background collection threads."""
         if self._running:
@@ -148,7 +180,13 @@ class SystemMetrics:
             self._thread.join(timeout=1.0)
         if self._weather_thread and self._weather_thread.is_alive():
             self._weather_thread.join(timeout=1.0)
-    
+        if self._nvml_inited:
+            try:
+                pynvml.nvmlShutdown()
+            except Exception:
+                pass
+            self._nvml_inited = False
+
     def snapshot(self) -> dict:
         """Return a thread-safe copy of the latest metrics."""
         with self._lock:
@@ -430,10 +468,12 @@ class SystemMetrics:
     
     def _collect_gpu(self):
         """Collect GPU usage via pynvml or nvidia-smi."""
-        # Try pynvml first
-        if PYNVML_AVAILABLE:
+        # Try pynvml first (initialized once; shut down in stop())
+        if PYNVML_AVAILABLE and self._sources.ready('nvml'):
             try:
-                pynvml.nvmlInit()
+                if not self._nvml_inited:
+                    pynvml.nvmlInit()
+                    self._nvml_inited = True
                 handle = pynvml.nvmlDeviceGetHandleByIndex(0)
                 name = pynvml.nvmlDeviceGetName(handle)
                 if isinstance(name, bytes):
@@ -451,49 +491,54 @@ class SystemMetrics:
                     self._data['temps']['gpu_c'] = _sanitize_float(temp)
                     if self._data['temps']['source'] is None:
                         self._data['temps']['source'] = 'pynvml'
+                self._sources.succeeded('nvml')
                 return
             except Exception:
-                pass  # Fall through to nvidia-smi
-        
+                self._sources.failed('nvml')  # Fall through to nvidia-smi
+
         # Try nvidia-smi
-        try:
-            # Use CREATE_NO_WINDOW to avoid console flash on Windows
-            creationflags = 0
-            if hasattr(subprocess, 'CREATE_NO_WINDOW'):
-                creationflags = subprocess.CREATE_NO_WINDOW
-            
-            result = subprocess.run(
-                ['nvidia-smi',
-                 '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu',
-                 '--format=csv,noheader,nounits'],
-                capture_output=True,
-                text=True,
-                timeout=2,
-                creationflags=creationflags
-            )
-            
-            if result.returncode == 0 and result.stdout.strip():
-                line = result.stdout.strip().split('\n')[0]
-                parts = [p.strip() for p in line.split(',')]
-                if len(parts) >= 5:
-                    name = parts[0]
-                    gpu_pct = float(parts[1])
-                    vram_used = float(parts[2]) / 1024  # MiB to GiB
-                    vram_total = float(parts[3]) / 1024
-                    gpu_temp = float(parts[4])
-                    
-                    with self._lock:
-                        self._data['gpu']['name'] = name
-                        self._data['gpu']['percent'] = _sanitize_float(gpu_pct)
-                        self._data['gpu']['vram_used_gb'] = _sanitize_float(vram_used)
-                        self._data['gpu']['vram_total_gb'] = _sanitize_float(vram_total)
-                        self._data['temps']['gpu_c'] = _sanitize_float(gpu_temp)
-                        if self._data['temps']['source'] is None:
-                            self._data['temps']['source'] = 'nvidia-smi'
-                    return
-        except (FileNotFoundError, subprocess.TimeoutExpired, ValueError, IndexError):
-            pass
-        
+        if self._sources.ready('nvidia-smi'):
+            try:
+                # Use CREATE_NO_WINDOW to avoid console flash on Windows
+                creationflags = 0
+                if hasattr(subprocess, 'CREATE_NO_WINDOW'):
+                    creationflags = subprocess.CREATE_NO_WINDOW
+
+                result = subprocess.run(
+                    ['nvidia-smi',
+                     '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu',
+                     '--format=csv,noheader,nounits'],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                    creationflags=creationflags
+                )
+
+                if result.returncode == 0 and result.stdout.strip():
+                    line = result.stdout.strip().split('\n')[0]
+                    parts = [p.strip() for p in line.split(',')]
+                    if len(parts) >= 5:
+                        name = parts[0]
+                        gpu_pct = float(parts[1])
+                        vram_used = float(parts[2]) / 1024  # MiB to GiB
+                        vram_total = float(parts[3]) / 1024
+                        gpu_temp = float(parts[4])
+
+                        with self._lock:
+                            self._data['gpu']['name'] = name
+                            self._data['gpu']['percent'] = _sanitize_float(gpu_pct)
+                            self._data['gpu']['vram_used_gb'] = _sanitize_float(vram_used)
+                            self._data['gpu']['vram_total_gb'] = _sanitize_float(vram_total)
+                            self._data['temps']['gpu_c'] = _sanitize_float(gpu_temp)
+                            if self._data['temps']['source'] is None:
+                                self._data['temps']['source'] = 'nvidia-smi'
+                        self._sources.succeeded('nvidia-smi')
+                        return
+            except (FileNotFoundError, subprocess.TimeoutExpired, ValueError, IndexError):
+                pass
+            # No GPU from nvidia-smi (missing, no device, or unparsable): back off
+            self._sources.failed('nvidia-smi')
+
         # GPU not available
         with self._lock:
             self._data['gpu']['name'] = None
@@ -514,27 +559,34 @@ class SystemMetrics:
         cpu_temp = None
         source = self._data['temps'].get('source')
         
-        # Try LibreHardwareMonitor/OpenHardwareMonitor via WMI
-        if WMI_AVAILABLE and not self._libre_warned:
-            try:
-                # Try LibreHardwareMonitor namespace first
-                for namespace in [r'root\LibreHardwareMonitor', r'root\OpenHardwareMonitor']:
-                    try:
-                        c = wmi.WMI(namespace=namespace)
-                        sensors = c.Sensor()
-                        for sensor in sensors:
-                            if sensor.SensorType == 'Temperature':
-                                name = sensor.Name.lower()
-                                val = float(sensor.Value)
-                                if 'cpu' in name or 'package' in name or 'core' in name:
-                                    if cpu_temp is None or val > cpu_temp:
-                                        cpu_temp = val
-                                        source = 'LibreHardwareMonitor' if 'Libre' in namespace else 'OpenHardwareMonitor'
-                        if cpu_temp is not None:
-                            break
-                    except Exception:
-                        continue
-            except Exception:
+        # Try LibreHardwareMonitor/OpenHardwareMonitor via WMI (backs off while the namespace is missing)
+        if WMI_AVAILABLE and self._sources.ready('lhm'):
+            reached = False
+            # Try LibreHardwareMonitor namespace first
+            for namespace in [r'root\LibreHardwareMonitor', r'root\OpenHardwareMonitor']:
+                try:
+                    c = wmi.WMI(namespace=namespace)
+                except Exception:
+                    continue
+                reached = True
+                try:
+                    sensors = c.Sensor()
+                    for sensor in sensors:
+                        if sensor.SensorType == 'Temperature':
+                            name = sensor.Name.lower()
+                            val = float(sensor.Value)
+                            if 'cpu' in name or 'package' in name or 'core' in name:
+                                if cpu_temp is None or val > cpu_temp:
+                                    cpu_temp = val
+                                    source = 'LibreHardwareMonitor' if 'Libre' in namespace else 'OpenHardwareMonitor'
+                    if cpu_temp is not None:
+                        break
+                except Exception:
+                    continue
+            if reached:
+                self._sources.succeeded('lhm')
+            else:
+                self._sources.failed('lhm')
                 if not self._libre_warned:
                     print('[SystemMetrics] LibreHardwareMonitor/OpenHardwareMonitor WMI not available')
                     self._libre_warned = True

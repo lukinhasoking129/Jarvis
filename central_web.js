@@ -10,6 +10,15 @@ const ui = Object.fromEntries(['connectionDot','connectionLabel','clock','viewpo
   'systemBattery','systemBatteryFill','systemBatteryValue','systemBatteryState'].map(id => [id,$(id)]));
 const LIMIT = 150;
 const COLORS = ['#79bce2','#89d8cb','#a89bdf','#d5b581','#a0c5d6','#94b0e6','#9bc49c','#c696b8'];
+// Rótulos de exibição para tipos/fontes de memória. Só muda a tela: as chaves internas (ex.: grupo:kind:preferencia) continuam cruas.
+const KIND_LABELS = {
+  preferencia: 'Preferência', projeto: 'Projeto', lembrete: 'Lembrete', rotina: 'Rotina / comando',
+  aprendizado: 'Aprendizado', tarefa: 'Tarefa', ideia: 'Ideia', memoria: 'Memória', registro: 'Registro',
+  manual: 'Manual', arquivo: 'Arquivo', file: 'Arquivo', conversa: 'Conversa',
+  sql_tabela: 'Tabela / view SQL', sql_relacao: 'Relação SQL', sql_consulta: 'Consulta SQL', sql_regra: 'Regra SQL / PL/SQL',
+};
+// Tipo desconhecido: só a primeira letra vira maiúscula.
+const displayKind = raw => { const text = String(raw ?? '').trim(); if (!text) return ''; return KIND_LABELS[text.toLocaleLowerCase('pt-BR')] || text.charAt(0).toLocaleUpperCase('pt-BR') + text.slice(1); };
 const MODES = {
   idle:{color:'#6ca9ff',title:'Presente. Pronto para você.',description:'Um espaço para pensar, criar e conectar.',code:'IDLE'},
   typing:{color:'#68e0f0',title:'Acompanhando sua ideia',description:'Sua digitação dá ritmo ao identificador.',code:'INPUT'},
@@ -54,7 +63,8 @@ function nativeCall(method,payload) {
   try { return Promise.resolve(payload===undefined?nativeBridge[method]():nativeBridge[method](payload)).then(()=>true,()=>{nativeError();return false;}); }
   catch { nativeError();return Promise.resolve(false); }
 }
-function nativeError() { $('compactMenuStatus').textContent='Controle da janela indisponível. Tente novamente.'; }
+let nativeErrorText='',nativeErrorUntil=0;
+function nativeError() { nativeErrorText='Controle da janela indisponível. Tente novamente.';nativeErrorUntil=Date.now()+8000;$('compactMenuStatus').textContent=nativeErrorText; }
 function syncPresentation() {
   return nativeCall('setPresentation',{layout,menuOpen:layout==='compact' && compactMenuOpen});
 }
@@ -67,8 +77,7 @@ function showNodeApprovalModal(proposal) {
     $('nodeApprovalTitle').textContent = 'Novo nó sugerido';
     $('nodeApprovalBadge').textContent = 'Aguardando decisão';
     $('nodeApprovalMessage').textContent = 'Uma nova proposta de memória foi criada e aguarda sua revisão.';
-    const kindLabel = (proposal.kind || proposal.node_type || 'memoria').toUpperCase();
-    $('nodeApprovalType').textContent = kindLabel;
+    $('nodeApprovalType').textContent = displayKind(proposal.kind || proposal.node_type || 'memoria').toLocaleUpperCase('pt-BR');
     $('nodeApprovalTitleText').textContent = proposal.title || 'Sem título';
     $('nodeApprovalContent').textContent = proposal.content || '';
     $('nodeApprovalModal').hidden = false;
@@ -147,7 +156,9 @@ const unique = (items,key) => [...new Map(items.filter(x => x && x[key] != null)
 const nodeByKey = key => nodes.find(n => n.key === key);
 const memberships = key => edges.filter(e => e.node_key === key);
 const groupInfo = key => groups.find(g => g.key === key);
-const groupName = key => groupInfo(key)?.label || key;
+// Nome de exibição do grupo: rótulo renomeado pelo usuário fica como digitado; o padrão (tipo cru) vira rótulo amigável.
+const groupDisplay = g => !g ? '' : (g.label && g.label !== g.default_label ? g.label : displayKind(g.label));
+const groupName = key => groupDisplay(groupInfo(key)) || key;
 // Subgrupos: grupos dentro de grupos, até 2 níveis (grupo > subgrupo > sub-subgrupo).
 // Um nó em subgrupo também mantém a ligação com todos os grupos acima dele.
 const parentOf = key => groupInfo(key)?.parent_key || '';
@@ -276,7 +287,7 @@ function renderGroupPanel(force=false) {
   $('grpSubSection').hidden=!canNest;
   $('grpSubHelp').textContent=depth===0?'Grupos dentro deste grupo. Cada subgrupo pode ter mais um nível de subgrupos.':'Subgrupos deste subgrupo. Este é o último nível: eles não podem ter subgrupos.';
   const rows=subs.map(item=>{
-    const row=el('div','relation-row'),open=el('button','relation-node',item.label);open.type='button';
+    const row=el('div','relation-row'),open=el('button','relation-node',groupName(item.key));open.type='button';
     open.addEventListener('click',()=>openGroupPanel(item.key));
     row.append(open,el('small','relation-row-label',plural(groupMemberCount(item.key),'registro','registros')));return row;
   });
@@ -326,6 +337,23 @@ function normalizeSnapshot(snapshot) {
     .sort((a,b)=>a.id-b.id);
   return {...snapshot,nodes:actualNodes,groups:actualGroups,edges:actualEdges,relations:actualRelations,messages:Array.isArray(snapshot.messages)?snapshot.messages:[],activity:{...snapshot.activity,mode:MODES[snapshot.activity?.mode]?snapshot.activity.mode:'idle',input_level:clamp(snapshot.activity?.input_level),output_level:clamp(snapshot.activity?.output_level)}};
 }
+// Legenda viva: chips com as cores reais dos grupos principais que têm registros na cena (máx. 8 + "+N").
+// As cores vêm de groupColor(), a mesma função que pinta a cena, então a legenda não desatualiza.
+function renderGraphLegend() {
+  const legend = $('graphLegend'), chipBox = $('legendChips');
+  if (!legend || !chipBox) return;
+  const tops = groups.filter(g => !g.parent_key && edges.some(e => topOf(e.group_key) === g.key));
+  legend.style.setProperty('--legend-group', groupColor(tops[0]?.key ?? ''));
+  const chips = tops.slice(0, 8).map(g => {
+    const name = groupName(g.key), chip = el('span', 'legend-chip', name), swatch = el('i', '');
+    swatch.style.background = groupColor(g.key);
+    chip.prepend(swatch); chip.title = name;
+    return chip;
+  });
+  if (tops.length > 8) chips.push(el('span', 'legend-chip legend-more', `+${tops.length - 8}`));
+  chipBox.replaceChildren(...chips);
+  chipBox.hidden = chips.length === 0;
+}
 function updateSystemPanel(system) {
   if (!system || !ui.systemPanel) return;
   ui.systemPanel.hidden = false;
@@ -374,34 +402,38 @@ function updateSystemPanel(system) {
       const total = typeof gpu.vram_total_gb === 'number' && Number.isFinite(gpu.vram_total_gb) ? gpu.vram_total_gb : 0;
       ui.systemGpuValue.textContent = used || total ? `${used.toFixed(1)} / ${total.toFixed(1)} GB` : (gpu.name || 'indisponível');
       ui.systemGpuValue.classList.toggle('alert', gpu.percent > 90);
+      ui.systemGpuFill.closest('.system-metric').hidden = false;
     } else {
+      // Sem GPU medida (ex.: Intel UHD): a linha some em vez de mostrar "indisponível".
+      ui.systemGpuFill.closest('.system-metric').hidden = true;
       ui.systemGpuFill.style.width = '0%';
       ui.systemGpuFill.classList.remove('alert');
-      ui.systemGpuValue.textContent = 'indisponível';
       ui.systemGpuValue.classList.remove('alert');
     }
   }
-  
-  // Temperatures
-  if (system.temps) {
-    const temps = system.temps;
-    if (ui.systemCpuTemp) {
-      const cpuTemp = typeof temps.cpu_c === 'number' && Number.isFinite(temps.cpu_c) ? temps.cpu_c : null;
-      ui.systemCpuTemp.textContent = cpuTemp !== null ? `${cpuTemp.toFixed(1)}°C` : 'indisponível';
-      ui.systemCpuTemp.classList.toggle('alert', cpuTemp !== null && cpuTemp > 80);
-    }
-    if (ui.systemGpuTemp) {
-      const gpuTemp = typeof temps.gpu_c === 'number' && Number.isFinite(temps.gpu_c) ? temps.gpu_c : null;
-      ui.systemGpuTemp.textContent = gpuTemp !== null ? `${gpuTemp.toFixed(1)}°C` : 'indisponível';
-      ui.systemGpuTemp.classList.toggle('alert', gpuTemp !== null && gpuTemp > 80);
-    }
-    if (ui.systemTempSource) {
-      ui.systemTempSource.textContent = temps.source || 'indisponível';
-    }
-  } else {
-    if (ui.systemCpuTemp) { ui.systemCpuTemp.textContent = 'indisponível'; ui.systemCpuTemp.classList.remove('alert'); }
-    if (ui.systemGpuTemp) { ui.systemGpuTemp.textContent = 'indisponível'; ui.systemGpuTemp.classList.remove('alert'); }
-    if (ui.systemTempSource) ui.systemTempSource.textContent = 'indisponível';
+
+  // Temperatures: só aparece o que tem valor real. Sem nenhum valor, a linha inteira some.
+  const tempsRow = ui.systemCpuTemp?.closest('.system-temps');
+  const tempsDivider = tempsRow?.previousElementSibling;
+  const temps = system.temps || {};
+  const cpuTemp = typeof temps.cpu_c === 'number' && Number.isFinite(temps.cpu_c) ? temps.cpu_c : null;
+  const gpuTemp = typeof temps.gpu_c === 'number' && Number.isFinite(temps.gpu_c) ? temps.gpu_c : null;
+  const anyTemp = cpuTemp !== null || gpuTemp !== null;
+  if (tempsRow) tempsRow.hidden = !anyTemp;
+  if (tempsDivider?.classList.contains('system-divider')) tempsDivider.hidden = !anyTemp;
+  if (ui.systemCpuTemp) {
+    ui.systemCpuTemp.hidden = cpuTemp === null;
+    ui.systemCpuTemp.textContent = cpuTemp !== null ? `${cpuTemp.toFixed(1)}°C` : '';
+    ui.systemCpuTemp.classList.toggle('alert', cpuTemp !== null && cpuTemp > 80);
+  }
+  if (ui.systemGpuTemp) {
+    ui.systemGpuTemp.hidden = gpuTemp === null;
+    ui.systemGpuTemp.textContent = gpuTemp !== null ? `${gpuTemp.toFixed(1)}°C` : '';
+    ui.systemGpuTemp.classList.toggle('alert', gpuTemp !== null && gpuTemp > 80);
+  }
+  if (ui.systemTempSource) {
+    ui.systemTempSource.hidden = !anyTemp || !temps.source;
+    ui.systemTempSource.textContent = temps.source || '';
   }
   
   // Weather
@@ -416,9 +448,11 @@ function updateSystemPanel(system) {
     }
     if (ui.systemWeatherPlace) {
       const place = w.place || 'indisponível';
-      const age = typeof w.age_s === 'number' && Number.isFinite(w.age_s) ? w.age_s : 0;
+      const age = typeof w.age_s === 'number' && Number.isFinite(w.age_s) ? w.age_s : null;
       const stale = w.stale === true;
-      ui.systemWeatherPlace.textContent = `${place} ${stale ? '(desatualizado)' : age > 0 ? `(${Math.round(age/60)} min)` : ''}`;
+      // Primeiro minuto após a atualização: "agora", não "(0 min)".
+      const when = age === null ? '' : age >= 60 ? `(${Math.round(age/60)} min)` : 'agora';
+      ui.systemWeatherPlace.textContent = `${place} ${stale ? '(desatualizado)' : when}`;
     }
   } else {
     if (ui.systemWeatherTemp) ui.systemWeatherTemp.textContent = 'indisponível';
@@ -550,6 +584,7 @@ function applyState(snapshot) {
   const count=nodes.length;
   ui.sceneStats.textContent=`${count} REGISTRO${count===1?'':'S'} · ${relations.length} LIGAÇ${relations.length===1?'ÃO':'ÕES'} DIRETAS`;
   $('relationLegendStatus').textContent=relations.length?`${relations.length} ligação${relations.length===1?'':'ões'} salva${relations.length===1?'':'s'} · selecione um nó para ler os rótulos.`:'Sem ligações diretas. Selecione uma memória e use “Ligar” para conectar registros reais.';
+  renderGraphLegend();
   ui.statusText.textContent=plain(state.status) || 'Contexto local sincronizado · associações literais, não semântica inferida';
   setConnection(true);
   updateActivity();
@@ -575,7 +610,7 @@ function updateGroupFilter() {
   const previous=groupFilter;
   const options=[el('option','','Todos os grupos')]; options[0].value='';
   const addGroup=(group,level)=>{
-    if(edges.some(e=>e.group_key===group.key)){const option=el('option','',`${'   '.repeat(level)}${level?'↳ ':''}${group.label}`);option.value=group.key;options.push(option);}
+    if(edges.some(e=>e.group_key===group.key)){const option=el('option','',`${'   '.repeat(level)}${level?'↳ ':''}${groupDisplay(group)}`);option.value=group.key;options.push(option);}
     for(const child of subgroupsOf(group.key))addGroup(child,level+1);
   };
   for(const group of groups.filter(g=>!g.parent_key))addGroup(group,0);
@@ -599,7 +634,7 @@ function buildTree() {
     if (group.parent_key || !edges.some(e => e.group_key === group.key)) continue;
     groupMap.set(group.key, {
       key: group.key,
-      label: group.label,
+      label: groupName(group.key),
       children: [],
       isGroup: true,
       isSub: false,
@@ -613,7 +648,7 @@ function buildTree() {
   for (const group of groups.filter(g => g.parent_key).sort((a, b) => depthOf(a.key) - depthOf(b.key))) {
     const parent = groupMap.get(group.parent_key);
     if (!parent) continue;
-    const item = { key: group.key, label: group.label, children: [], isGroup: true, isSub: true,
+    const item = { key: group.key, label: groupName(group.key), children: [], isGroup: true, isSub: true,
                    expanded: !collapsedGroups.has(group.key), level: depthOf(group.key) + 1, groupData: group };
     groupMap.set(group.key, item);
     parent.children.push(item);
@@ -729,7 +764,7 @@ function renderTree() {
     const label = el('div', 'tree-label');
     label.append(el('strong', '', node.label));
     if (!node.isGroup) {
-      const meta = memberships(node.key).map(e => groupName(e.group_key)).filter((v,i,a)=>a.indexOf(v)===i).join(' · ') || plain(node.nodeData?.kind || node.nodeData?.node_type || 'Registro');
+      const meta = memberships(node.key).map(e => groupName(e.group_key)).filter((v,i,a)=>a.indexOf(v)===i).join(' · ') || displayKind(plain(node.nodeData?.kind || node.nodeData?.node_type || 'Registro'));
       label.append(el('small', '', meta));
     } else {
       const total = countTreeNodes(node);
@@ -739,7 +774,6 @@ function renderTree() {
     item.appendChild(label);
     
     item.addEventListener('click', () => {
-      console.log('[Tree] Click on node:', node.key, 'isGroup:', node.isGroup);
       if (node.isGroup) {
         openGroupPanel(node.key);
       } else {
@@ -832,25 +866,21 @@ function flyToNode(nodeKey) {
     notice('Reconstruindo grafo para encontrar o nó...');
     const node = nodes.find(n => n.key === nodeKey);
     if (node) {
-      console.log('[flyToNode] Found in nodes array, triggering rebuildGraph...');
       rebuildGraph();
       // Retry after rebuild with longer delay to ensure graph is built
       setTimeout(() => {
         const retryEntry = graphNodes.get(nodeKey);
         if (retryEntry && retryEntry.position) {
-          console.log('[flyToNode] Retry success, flying to:', nodeKey);
           notice('Nó encontrado. Voando até ele...');
           flyToNode(nodeKey);
         } else {
           console.error('[flyToNode] Retry failed, node still not in graphNodes:', nodeKey);
-          console.log('[flyToNode] Available graphNodes keys:', [...graphNodes.keys()].slice(0, 20));
           // Last resort: compute position from group membership
           const membership = memberships(nodeKey);
           if (membership.length > 0) {
             const groupKey = membership[0].group_key;
             const groupLabel = groupLabels.find(g => g.key === groupKey);
             if (groupLabel && groupLabel.position) {
-              console.log('[flyToNode] Using group center as fallback:', groupKey);
               notice('Nó não está no grafo. Voando para o grupo...');
               flyToGroup(groupKey);
             }
@@ -865,7 +895,6 @@ function flyToNode(nodeKey) {
     return;
   }
   
-  console.log('[flyToNode] Flying to node:', nodeKey, 'position:', entry.position, 'distance from center:', entry.position.distanceTo(center));
   notice('Voando até o nó...');
   
   // Check if position is at or near center (0,0,0) which would indicate layout issue
@@ -882,12 +911,11 @@ function flyToNode(nodeKey) {
   const targetPitch = .25;
   const targetDistance = 7;
   
-  console.log('[flyToNode] Computed target:', { targetYaw, targetPitch, targetDistance, currentYaw: yaw, currentPitch: pitch, currentDistance: distance });
   
   startFlyTo(targetYaw, targetPitch, targetDistance, () => {
     // Trigger focus effect
     showNodeFocus(nodeKey);
-    notice('Foco no nó: ' + nodeKey);
+    notice('Foco no nó: ' + (nodeByKey(nodeKey)?.title || nodeKey));
   });
 }
 
@@ -982,8 +1010,8 @@ function renderDetails() {
   $('nodeSubgroup').value=currentSub;
   $('nodeSubgroupSection').hidden=!subOptions.length;
   $('nodeSubgroup').disabled=Boolean(pendingGroup) || !connected;
-  ui.detailKind.textContent=plain(node.node_type || node.kind || 'REGISTRO').toLocaleUpperCase('pt-BR');ui.detailTitle.textContent=node.title;
-  ui.detailMeta.textContent=[node.source,node.kind].map(plain).filter(Boolean).join(' · ');
+  ui.detailKind.textContent=displayKind(plain(node.node_type || node.kind || 'Registro')).toLocaleUpperCase('pt-BR');ui.detailTitle.textContent=node.title;
+  ui.detailMeta.textContent=[node.source,node.kind].map(v=>displayKind(plain(v))).filter(Boolean).join(' · ');
   ui.detailContent.textContent=plain(node.content) || 'Este registro não contém texto adicional.';
   const evidence=plain(node.evidence);ui.detailEvidence.textContent=evidence;ui.evidenceLabel.hidden=!evidence;ui.detailEvidence.hidden=!evidence;
   ui.detailAssociations.replaceChildren(...memberships(node.key).map(e=>{const tag=el('span','association-tag',groupName(e.group_key));tag.title=[plain(e.basis),plain(e.value)].filter(Boolean).join(': ');return tag;}));
@@ -1035,7 +1063,7 @@ function updateActivity() {
   ui.inputMeter.style.width=`${state.activity.input_level*100}%`;ui.outputMeter.style.width=`${state.activity.output_level*100}%`;
   ui.listenButton.classList.toggle('active',mode==='listening');ui.listenButton.querySelector('span').textContent=mode==='listening'?'Ouvindo…':'Usar voz';
   $('listenMenu').textContent=mode==='listening'?'Parar escuta':'Usar voz';$('listenMenu').setAttribute('aria-pressed',String(mode==='listening'));
-  $('compactMenuStatus').textContent=ui.commandNotice.textContent || (connected?nm(config.title):nm('Aguardando conexão com Jarvis'));
+  $('compactMenuStatus').textContent=Date.now()<nativeErrorUntil?nativeErrorText:(ui.commandNotice.textContent || (connected?nm(config.title):nm('Aguardando conexão com Jarvis')));
   ui.sendButton.disabled=!connected || pendingSend || Boolean(queuedSubmission) || Boolean(state.pending) || ['thinking','speaking'].includes(state.activity.mode) || !ui.composer.value.trim();
 }
 function draft() {
