@@ -134,6 +134,32 @@ def _assistant_name_for_hud() -> str:
         return ''
 
 
+def _branded_exe(electron_exe: Path, name: str) -> Path:
+    """Cópia do Electron com o nome do assistente nos metadados; o original se algo falhar."""
+    try:
+        import branded_runtime
+        return branded_runtime.branded_executable(electron_exe, name)
+    except Exception:
+        return electron_exe
+
+
+def _start_electron(exe: Path, env: dict, user_data_dir: Path):
+    """Popen do Electron com o argv de sempre. None se sair em até 3 s ou se o Popen falhar."""
+    try:
+        process = subprocess.Popen(
+            [str(exe), str(ELECTRON_BUILD_DIR), '--no-sandbox', '--in-process-gpu',
+             f'--user-data-dir={user_data_dir}'],
+            cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+    except OSError:
+        return None
+    for _ in range(15):               # até 3 s: erro de parse/arquivo ausente aparece rápido
+        time.sleep(0.2)
+        if process.poll() is not None:
+            return None
+    return process
+
+
 def _launch_custom(url: str):
     """Electron próprio (sem moldura, transparente). Retorna Popen ou None."""
     electron_exe = ELECTRON_BUILD_DIR / 'node_modules' / 'electron' / 'dist' / 'electron.exe'
@@ -153,17 +179,14 @@ def _launch_custom(url: str):
     user_data_dir = ROOT / 'data' / 'electron-cache'
     try:
         user_data_dir.mkdir(parents=True, exist_ok=True)
-        process = subprocess.Popen(
-            [str(electron_exe), str(ELECTRON_BUILD_DIR), '--no-sandbox', '--in-process-gpu',
-             f'--user-data-dir={user_data_dir}'],
-            cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     except OSError:
         return None
-    for _ in range(15):               # até 3 s: erro de parse/arquivo ausente aparece rápido
-        time.sleep(0.2)
-        if process.poll() is not None:
-            return None
+    exe = _branded_exe(electron_exe, hud_name) if hud_name else electron_exe
+    process = _start_electron(exe, env, user_data_dir)
+    if process is None and exe != electron_exe:
+        process = _start_electron(electron_exe, env, user_data_dir)
+    if process is None:
+        return None
     process._jarvis_native_hud = True
     process._jarvis_hud_custom = True
     return process
