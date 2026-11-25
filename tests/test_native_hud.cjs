@@ -48,7 +48,7 @@ test('preload exposes only the narrow immutable bridge', () => {
     ipcRenderer:{invoke:(...args)=>{calls.push(args);return Promise.resolve();}}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../native_hud/preload.cjs'),'utf8'),{
     require:name=>{assert.equal(name,'electron');return electron;}});
-  assert.deepEqual(Object.keys(bridge).sort(),['apiVersion','features','setPresentation','minimize','hide','show','close','moveBy','getState'].sort());
+  assert.deepEqual(Object.keys(bridge).sort(),['apiVersion','features','setPresentation','minimize','maximizeToggle','hide','show','close','moveBy','resizeBegin','resizeEnd','getState'].sort());
   assert.ok(Object.isFrozen(bridge)); assert.ok(Object.isFrozen(bridge.features));
   bridge.setPresentation({layout:'panel',menuOpen:false}); bridge.show();
   assert.equal(calls[0][0],'jarvis-window'); assert.equal(calls[0][1],'setPresentation');
@@ -58,16 +58,18 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
   const app = new EventEmitter();
   app.whenReady=()=>Promise.resolve(); app.commandLine={hasSwitch:name=>name==='user-data-dir'};
   app.getAppPath=()=>__dirname; app.quit=()=>{};
+  app.setName=()=>{}; app.setPath=()=>{};
   let instance, creates=0, ipc, requestFilter, permissionRequest, permissionCheck, devicePermission;
   let ownerProbe, ownerDead=false, quitCalled=false;
   app.quit=()=>{quitCalled=true;};
   class Window extends EventEmitter {
     constructor(options){super();creates++; instance=this;this.options=options;this.bounds={x:options.x,y:options.y,width:options.width,height:options.height};
       this.visible=false;this.minimized=false;this.top=false;this.webContents=new EventEmitter();
-      Object.assign(this.webContents,{id:7,mainFrame:{url:'http://127.0.0.1:43210/'},setWindowOpenHandler:fn=>{this.openHandler=fn;}});}
+      Object.assign(this.webContents,{id:7,mainFrame:{url:'http://127.0.0.1:43210/'},setWindowOpenHandler:fn=>{this.openHandler=fn;},
+        getZoomFactor:()=>1,setZoomFactor:()=>{}});}
     getBounds(){return {...this.bounds};} setBounds(b){this.bounds={...b};} isDestroyed(){return false;}
     getNativeWindowHandle(){return Buffer.from([1,0,0,0,0,0,0,0]);}
-    setShape(rects){this.shape=rects;} setResizable(v){this.resizable=v;} setMaximizable(){}
+    setShape(rects){this.shape=rects;} setResizable(v){this.resizable=v;} setMaximizable(){} setSkipTaskbar(v){this.skipTaskbar=v;}
     setAlwaysOnTop(v){this.top=v;} isAlwaysOnTop(){return this.top;} setMenu(){}
     show(){this.visible=true;} hide(){this.visible=false;} focus(){this.focusCalls=(this.focusCalls||0)+1;} minimize(){this.minimized=true;}
     restore(){this.minimized=false;} isMinimized(){return this.minimized;} isVisible(){return this.visible;}
@@ -75,6 +77,7 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
   }
   const screen = new EventEmitter(); const display={id:1,workArea:{x:0,y:0,width:1920,height:1040}};
   screen.getPrimaryDisplay=()=>display;screen.getDisplayMatching=()=>display;screen.getAllDisplays=()=>[display];
+  screen.getCursorScreenPoint=()=>({x:0,y:0});
   const ses={on:()=>{},setPermissionRequestHandler:fn=>permissionRequest=fn,setPermissionCheckHandler:fn=>permissionCheck=fn,
     setDevicePermissionHandler:fn=>devicePermission=fn,webRequest:{onBeforeRequest:fn=>requestFilter=fn}};
   const electron={app,BrowserWindow:Window,screen,dialog:{showErrorBox:()=>assert.fail('unexpected native failure')},
@@ -84,6 +87,7 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
     require:name=>name==='electron'?electron:name==='./geometry.cjs'?geo:require(name),
     __dirname:path.join(__dirname,'../native_hud'),URL,
     process:{argv:['runtime','--jarvis-url=http://127.0.0.1:43210/#token='+'a'.repeat(43),'--jarvis-owner-pid=456'],
+      env:{},versions:{electron:'0',node:process.versions.node},on:()=>{},
       platform:'win32',pid:99,kill:(pid,signal)=>{assert.equal(pid,456);assert.equal(signal,0);
         if(ownerDead){const error=new Error('gone');error.code='ESRCH';throw error;}}},
     setTimeout:()=>1,clearTimeout:()=>{},setInterval:(callback,ms)=>{assert.equal(ms,1000);ownerProbe=callback;return 1;},

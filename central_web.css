@@ -116,12 +116,19 @@ select{width:100%;border:1px solid #263348;border-radius:4px;color:#a4b4c9;backg
 .node-label.is-selected{color:color-mix(in srgb,var(--accent) 15%,#fff);border-color:color-mix(in srgb,color-mix(in srgb,var(--accent) 97%,#fff) 52%,transparent);background:#132a39ed;z-index:2}
 .group-label{color:#7997b2;font-size:7px;letter-spacing:1.4px;border:0;background:none;padding-bottom:7px;border-bottom:1px solid #45688455}
 .relation-label{max-width:270px;font-size:9px;color:color-mix(in srgb,var(--accent) 25%,#fff);border-color:color-mix(in srgb,color-mix(in srgb,var(--accent) 96%,#000) 67%,transparent);background:#102937ed;transform:translate(-50%,-100%);z-index:4;padding:6px 9px;box-shadow:0 0 14px color-mix(in srgb,color-mix(in srgb,var(--accent) 93%,#fff) 8%,transparent)}
-.graph-legend{position:absolute;left:23px;right:23px;bottom:60px;pointer-events:none;color:#6f8aa2;font-size:8px;line-height:1.6;max-width:400px}
-.graph-legend>div{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.graph-legend strong{font-size:8px;font-weight:500;color:color-mix(in srgb,var(--accent) 55%,#fff);margin-right:10px}
-.graph-legend p{margin:5px 0 0;font-size:8px;color:#7896af;max-width:340px}
-.legend-direct{width:23px;height:3px;border-radius:2px;background:color-mix(in srgb,var(--accent) 69%,#fff);box-shadow:0 0 6px color-mix(in srgb,color-mix(in srgb,var(--accent) 69%,#fff) 27%,transparent)}
-.legend-group{width:18px;height:1px;background:#58758b;opacity:.6}
+.graph-legend{--legend-group:#79bce2;position:absolute;left:23px;right:23px;bottom:60px;pointer-events:none;color:#8ca6bd;font-size:11px;line-height:1.5;max-width:420px}
+.legend-keys{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.legend-keys li{display:flex;align-items:center;gap:8px}
+.graph-legend p{margin:5px 0 0;font-size:11px;color:#7896af;max-width:380px}
+.legend-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.legend-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border:1px solid #2c4a62;border-radius:10px;background:#0a1828cc;color:#c4d8ea;font-size:11px;white-space:nowrap}
+.legend-chip i{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.legend-chip.legend-more{color:#8ca6bd}
+.legend-diamond{width:7px;height:7px;flex-shrink:0;transform:rotate(45deg);background:var(--legend-group);margin:0 2px}
+.legend-thread{width:18px;height:1px;flex-shrink:0;background:var(--legend-group)}
+.legend-rail{width:18px;height:1px;flex-shrink:0;background:var(--legend-group);opacity:.45}
+.legend-tube{width:20px;height:3px;flex-shrink:0;border-radius:2px;background:#86edff;position:relative}
+.legend-tube::after{content:"";position:absolute;right:-5px;top:-3px;border-left:6px solid #dcfbff;border-top:4.5px solid transparent;border-bottom:4.5px solid transparent}
 :root:is([data-layout=panel],[data-layout=compact]) .graph-legend{display:none}
 .relation-section{border-top:1px solid #35516877;margin-top:18px;padding-top:5px}
 .relation-section h3{font-size:12px;font-weight:500;color:color-mix(in srgb,var(--accent) 39%,#fff)}
@@ -501,8 +508,11 @@ to{opacity:1;transform:translateY(0)}
 :root[data-layout=compact] .app-shell{display:block;background:none}
 :root[data-layout=compact] :is(.topbar,.conversation,.statusbar,.activity-strip,.stage-vignette){display:none}
 :root[data-layout=compact] .workspace{display:block;position:static;width:100%;height:100%;margin:0;min-width:0}
-:root[data-layout=compact] .observatory{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:220px;height:220px;min-height:0;background:none;overflow:visible}
-:root[data-layout=compact] .viewport{position:absolute;inset:0;width:220px;height:220px;min-height:0;border-radius:50%;isolation:isolate}
+:root[data-layout=compact] .observatory{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(100vmin,220px);height:min(100vmin,220px);min-height:0;background:none;overflow:visible}
+:root[data-layout=compact] .viewport{position:absolute;inset:0;width:100%;height:100%;min-height:0;border-radius:50%;isolation:isolate}
+/* Menu aberto: a janela vira 240x360 e a orbe fica no canto inferior direito (recorte de native_hud/geometry.cjs, compactMenuShape), abaixo do menu (top:0, height:232px). */
+:root[data-layout=compact][data-compact-menu-open=true] .observatory{right:0;bottom:0;top:auto;left:auto;transform:none;width:min(112px,100vw,100vh);height:min(112px,100vw,100vh)}
+:root[data-layout=compact][data-compact-menu-open=true] .viewport{inset:0;width:100%;height:100%}
 :root[data-layout=compact] #scene{border-radius:50%}
 :root[data-layout=compact] .webgl-error{top:14px;left:8px;right:8px;padding:5px;pointer-events:none}
 :root[data-layout=compact] .webgl-error strong{font-size:9px}
