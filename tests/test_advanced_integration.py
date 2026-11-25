@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from tests import test_capability_tools as fixtures
 from capability_tools import receipt, write_names
-from jarvis import App, CONVERSATION_MODES
+from assistente import App, CONVERSATION_MODES
 from local_providers.llm_openai import apply_tool_budget
 from personal_connectors import ConnectorError, GooglePersonalConnector, MutationOutcomeUnknown, WRITE_TOOLS
 

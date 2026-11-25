@@ -104,7 +104,7 @@ class UserLabelTests(unittest.TestCase):
         self.assertEqual('user', self._role(self._app(''), 'Usuário'))
 
     def test_voce_with_suffix_is_user(self):
-        # jarvis.py grava "Você (transcrição Live)" e "Você (transcrição local)".
+        # assistente.py grava "Você (transcrição Live)" e "Você (transcrição local)".
         self.assertEqual('user', self._role(self._app(''), 'Você (transcrição Live)'))
         self.assertEqual('user', self._role(self._app('Ana'), 'Ana (transcrição local)'))
 

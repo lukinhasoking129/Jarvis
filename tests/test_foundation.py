@@ -236,13 +236,13 @@ class OfflineSmokeTests(TemporaryRootTests):
     def test_smoke_redirects_homes_and_blocks_external_events_without_real_imports(self):
         tkinter = ModuleType("tkinter")
         tkinter.Tcl = Mock()
-        jarvis = ModuleType("jarvis")
-        jarvis.App = Mock()
+        assistente = ModuleType("assistente")
+        assistente.App = Mock()
         providers = ModuleType("local_providers")
         providers.__path__ = []
         pipeline = ModuleType("local_providers.engine_pipeline")
         providers.engine_pipeline = pipeline
-        modules = {"tkinter": tkinter, "jarvis": jarvis, "local_providers": providers,
+        modules = {"tkinter": tkinter, "assistente": assistente, "local_providers": providers,
                    "local_providers.engine_pipeline": pipeline,
                    "specialist_agents": ModuleType("specialist_agents"),
                    "personal_connectors": ModuleType("personal_connectors")}
@@ -270,7 +270,7 @@ class OfflineSmokeTests(TemporaryRootTests):
         self.assertEqual(sys.path, original_path)
         tkinter.Tcl.assert_called_once_with()
         tkinter.Tcl.return_value.eval.assert_called_once_with("info patchlevel")
-        jarvis.App.assert_not_called()
+        assistente.App.assert_not_called()
         for event in ("socket.connect", "socket.bind", "socket.getaddrinfo", "subprocess.Popen", "os.system"):
             with self.subTest(event=event):
                 with self.assertRaisesRegex(RuntimeError, "I/O externo bloqueado"):

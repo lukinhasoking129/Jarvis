@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import central_web_host as bridge
 from central_web_server import CentralWebServer
 from cinematic_ui import MemoryNode, graph_page, make_nodes
-import jarvis
+import assistente
 
 try:
     from . import test_advanced_app_startup as startup_fixture
@@ -49,7 +49,7 @@ class CentralRelationTransportTests(unittest.TestCase):
 
     @contextmanager
     def transport(self, app):
-        server = CentralWebServer(Path(jarvis.__file__).parent)
+        server = CentralWebServer(Path(assistente.__file__).parent)
         server.start()
         app._central_server = server
         try:

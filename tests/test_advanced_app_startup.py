@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-import jarvis
+import assistente
 from model_profiles import save_profile
 
 
@@ -54,7 +54,7 @@ class AdvancedAppStartupTests(unittest.TestCase):
         owner = threading.get_ident()
         with tempfile.TemporaryDirectory(prefix="jarvis-advanced-app-") as directory, ExitStack() as stack:
             folder = Path(directory)
-            stack.enter_context(patch.object(jarvis, "DATA_DIR", folder))
+            stack.enter_context(patch.object(assistente, "DATA_DIR", folder))
             # registry has a legacy import-time cache mkdir: isolate that too.
             stack.enter_context(patch.object(Path, "home", return_value=folder))
             stack.enter_context(patch.dict(os.environ, {
@@ -67,19 +67,19 @@ class AdvancedAppStartupTests(unittest.TestCase):
             if audio is not None:
                 (folder / "audio.json").write_text(json.dumps(audio), encoding="utf-8")
             for name in ("ensure_tray", "refresh_wake_listener", "_start_background_warmup"):
-                stack.enter_context(patch.object(jarvis.App, name))
+                stack.enter_context(patch.object(assistente.App, name))
             for name in ("Speaker", "VoiceInput", "WakeWordEngine", "GlobalHotkey"):
-                stack.enter_context(patch.object(jarvis, name))
-            stack.enter_context(patch.object(jarvis, "input_devices", side_effect=AssertionError("No input enumeration")))
+                stack.enter_context(patch.object(assistente, name))
+            stack.enter_context(patch.object(assistente, "input_devices", side_effect=AssertionError("No input enumeration")))
             stack.enter_context(patch("device_audio._backend", side_effect=AssertionError("No physical audio")))
             stack.enter_context(patch("voice_policy.discover_piper_voices", return_value=()))
             stack.enter_context(patch.object(socket, "create_connection", side_effect=AssertionError("No sockets")))
             stack.enter_context(patch.object(socket.socket, "connect", side_effect=AssertionError("No sockets")))
             stack.enter_context(patch.object(socket, "getaddrinfo", side_effect=AssertionError("No DNS")))
             unraisable = stack.enter_context(patch.object(sys, "unraisablehook"))
-            confirmation = stack.enter_context(patch.object(jarvis.messagebox, "askyesno", return_value=False))
+            confirmation = stack.enter_context(patch.object(assistente.messagebox, "askyesno", return_value=False))
             for name in ("showinfo", "showerror", "showwarning"):
-                stack.enter_context(patch.object(jarvis.messagebox, name))
+                stack.enter_context(patch.object(assistente.messagebox, name))
             runtimes = []
             def construct_runtime(*args, **kwargs):
                 runtime = CapturedRuntime(*args, **kwargs)
@@ -90,7 +90,7 @@ class AdvancedAppStartupTests(unittest.TestCase):
             root.withdraw()
             callbacks = []
             root.report_callback_exception = lambda *args: callbacks.append(args)
-            app = jarvis.App.__new__(jarvis.App)
+            app = assistente.App.__new__(assistente.App)
             initialized = False
             try:
                 app.__init__(root)

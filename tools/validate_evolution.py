@@ -38,7 +38,7 @@ from tools.validate_gui import LoopbackAudit, require
 
 OUTPUT = ROOT / "VALIDACAO_EVOLUCAO.json"
 SOURCE_FILES = (
-    "tools/validate_evolution.py", "tools/validate_gui.py", "jarvis.py",
+    "tools/validate_evolution.py", "tools/validate_gui.py", "assistente.py",
     "session_policy.py", "local_assistant.py", "learning.py", "memory.py",
     "knowledge.py", "personality.py", "sqlite_storage.py",
     "local_providers/base.py", "local_providers/registry.py",
@@ -71,7 +71,7 @@ def prior_report_summary():
 
 
 async def scenario(folder, report):
-    from jarvis import App
+    from assistente import App
     from knowledge import KnowledgeBase
     from learning import LearningInbox
     from local_assistant import LocalAssistant

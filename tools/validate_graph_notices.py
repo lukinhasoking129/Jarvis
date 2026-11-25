@@ -38,7 +38,7 @@ OUT = ROOT / 'validation_graph_notices'
 REPORT = ROOT / 'VALIDACAO_TEIA_NOTIFICACOES.json'
 SOURCES = ['tools/validate_graph_notices.py', 'central_web_host.py',
            'central_web_server.py', 'central_web.html', 'central_web.css',
-           'central_web.js', 'cinematic_ui.py', 'jarvis.py', 'memory.py',
+           'central_web.js', 'cinematic_ui.py', 'assistente.py', 'memory.py',
            'memory_relations.py', 'learning.py', 'node_notices.py',
            'completion_notices.py', 'compact_popup.py', 'native_wrapper.py',
            'native_hud/main.cjs', 'native_hud/preload.cjs', 'native_hud/geometry.cjs',

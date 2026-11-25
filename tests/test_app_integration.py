@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from core import build_payload
-from jarvis import App
+from assistente import App
 from learning import (LearningInbox, candidate_from_tool, validate_candidate,
                       validate_learning_tool)
 from live_audio import LiveConversation
@@ -57,11 +57,11 @@ class AppIntegrationTests(unittest.TestCase):
         self.app.root = Mock()
         self.app.show_window = Mock()
         self.app.append = Mock()
-        with patch("jarvis.messagebox.showinfo", side_effect=RuntimeError("display unavailable")):
+        with patch("assistente.messagebox.showinfo", side_effect=RuntimeError("display unavailable")):
             self.app.check_reminders()
         self.assertEqual(self.memory.get(saved["id"])["status"], "active")
         self.app.root.after.assert_called_with(15000, self.app.check_reminders)
-        with patch("jarvis.messagebox.showinfo") as display, patch("jarvis.foreground_window", return_value=(0, "")):
+        with patch("assistente.messagebox.showinfo") as display, patch("assistente.foreground_window", return_value=(0, "")):
             self.app.check_reminders()
             self.app.check_reminders()
         display.assert_called_once()
@@ -253,7 +253,7 @@ class AppIntegrationTests(unittest.TestCase):
                                  ("vision_scope", "active"), ("memory_enabled", True)):
             setattr(self.app, attribute, Value(value))
         # build_payload is the real economic serializer, with no send/ask call.
-        with patch("jarvis.ask", side_effect=AssertionError("No model request is allowed")):
+        with patch("assistente.ask", side_effect=AssertionError("No model request is allowed")):
             economic = build_payload("Pergunta de teste", [], profile=profile, learning_enabled=True)
             economic_prompt = economic["systemInstruction"]["parts"][0]["text"]
             local_prompt = self.app._build_system_prompt()
@@ -314,8 +314,8 @@ class AppIntegrationTests(unittest.TestCase):
     def test_unfinished_job_blocks_all_entrypoints_before_inference(self):
         self.app.jobs = SimpleNamespace(prepare_interaction=Mock(return_value=False))
         self.app._pipeline_runtime = SimpleNamespace(submit=Mock())
-        with patch("jarvis.ask", side_effect=AssertionError("inference started")), \
-                patch("jarvis.threading.Thread", side_effect=AssertionError("worker started")):
+        with patch("assistente.ask", side_effect=AssertionError("inference started")), \
+                patch("assistente.threading.Thread", side_effect=AssertionError("worker started")):
             self.app.send()
             self.app.start_local_pipeline()
             self.app.start_live_conversation()

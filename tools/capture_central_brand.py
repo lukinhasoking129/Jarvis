@@ -61,7 +61,7 @@ async def capture(profile: Path, server: CentralWebServer):
         await evaluate("""document.fonts.ready.then(()=>{const s=document.createElement('style');s.textContent='html,body{background:transparent!important} body *{visibility:hidden!important} .brand-mark,.brand-mark *{visibility:visible!important;animation:none!important} .brand-mark{position:fixed!important;left:0!important;top:0!important;margin:0!important;width:42px!important;height:42px!important;transform:scale(6.095238095238095)!important;transform-origin:top left!important} .app-shell,.topbar{background:transparent!important}';document.head.appendChild(s)})""")
         await page('Emulation.setDefaultBackgroundColorOverride', {'color':{'r':0,'g':0,'b':0,'a':0}})
         data = await page('Page.captureScreenshot', {'format':'png','clip':{'x':0,'y':0,'width':256,'height':256,'scale':1}})
-        output = ROOT / 'jarvis-brand.png'
+        output = ROOT / 'marca.png'
         output.write_bytes(base64.b64decode(data['data']))
         print('Captured actual CSS brand:', output)
         await call('Browser.close')

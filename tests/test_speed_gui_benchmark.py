@@ -31,7 +31,7 @@ class GuiReadBenchmarkContracts(unittest.TestCase):
                 benchmark.run(repeats=repeats)
 
     def test_fresh_process_precondition(self):
-        with patch.dict(sys.modules, {"jarvis": object()}):
+        with patch.dict(sys.modules, {"assistente": object()}):
             with self.assertRaisesRegex(AssertionError, "fresh process"):
                 benchmark.run()
 

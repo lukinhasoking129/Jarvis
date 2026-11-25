@@ -123,7 +123,7 @@ def offline_smoke(root: Path = ROOT) -> int:
         with patch("pathlib.Path.home", return_value=Path(directory)):
             import tkinter
             tkinter.Tcl().eval("info patchlevel")
-            import jarvis  # No App construction: no GUI, services or user JSON reads.
+            import assistente  # No App construction: no GUI, services or user JSON reads.
             import local_providers.engine_pipeline
             import specialist_agents
             import personal_connectors

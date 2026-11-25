@@ -40,7 +40,7 @@ O primeiro comando prepara Python com as dependências de voz e OAuth incluídas
 para essa mesma instalação. Ele **não** baixa modelos, configura contas, instala
 Ollama, seleciona dispositivos ou habilita permissões do Jarvis.
 
-[Jarvis Central.bat](<Jarvis%20Central.bat>) encaminha ao inicializador normal: não
+[Central.bat](<Central.bat>) encaminha ao inicializador normal: não
 contém URL autenticada antiga, não executa um build empacotado desconhecido e não
 abre automaticamente uma segunda interface legada.
 

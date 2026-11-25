@@ -96,21 +96,21 @@ class WakeWordNameTests(unittest.TestCase):
         return SimpleNamespace(wake=wake, _central_appearance={'name': 'Sexta', 'user_name': ''})
 
     def test_trained_text_is_used(self):
-        import jarvis
-        self.assertEqual('Ana', jarvis.App._wake_word_name(self._app(lambda: 'Ana')))
+        import assistente
+        self.assertEqual('Ana', assistente.App._wake_word_name(self._app(lambda: 'Ana')))
 
     def test_none_falls_back_to_assistant_name(self):
-        import jarvis
-        self.assertEqual('Sexta', jarvis.App._wake_word_name(self._app(lambda: None)))
+        import assistente
+        self.assertEqual('Sexta', assistente.App._wake_word_name(self._app(lambda: None)))
 
     def test_non_text_falls_back_to_assistant_name(self):
         # Um Mock (como nos testes da janela) não pode virar "<MagicMock …>" no rótulo.
-        import jarvis
-        self.assertEqual('Sexta', jarvis.App._wake_word_name(self._app(Mock())))
+        import assistente
+        self.assertEqual('Sexta', assistente.App._wake_word_name(self._app(Mock())))
 
     def test_error_reading_falls_back_to_assistant_name(self):
-        import jarvis
-        self.assertEqual('Sexta', jarvis.App._wake_word_name(self._app(Mock(side_effect=OSError))))
+        import assistente
+        self.assertEqual('Sexta', assistente.App._wake_word_name(self._app(Mock(side_effect=OSError))))
 
 
 class TkNameTests(unittest.TestCase):

@@ -245,8 +245,8 @@ def run(timeout=45.0, repeats=2):
     """Fresh-process only; timeout includes imports, construction, turns and cleanup."""
     require(math.isfinite(timeout) and 5 <= timeout <= 120, "timeout must be finite, between 5 and 120 seconds")
     require(type(repeats) is int and 2 <= repeats <= 10, "repeats must be between 2 and 10")
-    require("jarvis" not in sys.modules and "local_providers.registry" not in sys.modules,
-            "Run in a fresh process: jarvis/registry were already imported before isolation")
+    require("assistente" not in sys.modules and "local_providers.registry" not in sys.modules,
+            "Run in a fresh process: assistente/registry were already imported before isolation")
     started = time.monotonic()
     deadline = started + timeout
     report = {
@@ -325,7 +325,7 @@ def run(timeout=45.0, repeats=2):
             stack.enter_context(patch.object(registry, "build_tts", forbidden))
             report["patches"] += ["registry.build_llm: ForbiddenProvider", "registry.build_stt: ForbiddenProvider", "registry.build_tts: forbidden (TTS disabled by real App setting)"]
             import tkinter as tk
-            import jarvis
+            import assistente
             import central_web_host
             import creative_tasks
             import job_supervisor
@@ -344,12 +344,12 @@ def run(timeout=45.0, repeats=2):
             import webbrowser
             from providers import Connection
             for target, name, replacement in (
-                *((jarvis.App, name, noop) for name in ("ensure_tray", "refresh_wake_listener", "check_reminders", "_night_tick", "_start_background_warmup", "_start_pipeline_audio_capture")),
-                (jarvis.App, "start_interface", forbidden),
-                (jarvis.App, "_play_wav_bytes", forbidden),
-                (jarvis.GlobalHotkey, "start", noop), (jarvis.GlobalHotkey, "stop", noop),
-                (jarvis.WakeWordEngine, "start", forbidden),
-                (jarvis.Speaker, "say", forbidden), (jarvis.VoiceInput, "record", forbidden),
+                *((assistente.App, name, noop) for name in ("ensure_tray", "refresh_wake_listener", "check_reminders", "_night_tick", "_start_background_warmup", "_start_pipeline_audio_capture")),
+                (assistente.App, "start_interface", forbidden),
+                (assistente.App, "_play_wav_bytes", forbidden),
+                (assistente.GlobalHotkey, "start", noop), (assistente.GlobalHotkey, "stop", noop),
+                (assistente.WakeWordEngine, "start", forbidden),
+                (assistente.Speaker, "say", forbidden), (assistente.VoiceInput, "record", forbidden),
                 (Connection, "load_auth", forbidden),
                 (central_web_host, "init_system_metrics", noop),
                 (central_web_host, "launch_native_app", forbidden),
@@ -362,13 +362,13 @@ def run(timeout=45.0, repeats=2):
                 stack.enter_context(patch.object(target, name, replacement))
                 report["patches"].append(f"{target.__name__}.{name}: {replacement.__name__}")
             try:
-                require(jarvis.DATA_DIR.resolve() == folder and registry._CACHE_DIR.resolve().is_relative_to(folder),
+                require(assistente.DATA_DIR.resolve() == folder and registry._CACHE_DIR.resolve().is_relative_to(folder),
                         "Import-time App/provider paths escaped isolated environment")
                 root = tk.Tk()
                 root.withdraw()
                 root.report_callback_exception = lambda kind, value, trace: report["errors"].append(
                     "".join(traceback.format_exception(kind, value, trace)))
-                app = jarvis.App(root)
+                app = assistente.App(root)
                 root.withdraw()
                 report["real_tk_app"] = True
                 report["window_withdrawn"] = root.state() == "withdrawn"
@@ -383,7 +383,7 @@ def run(timeout=45.0, repeats=2):
                 app.resident_enabled.set(False)
                 app.autonomous_mode.set(False)
                 app.notifications_enabled.set(False)
-                app.conversation_mode.set(jarvis.CONVERSATION_MODES[2])
+                app.conversation_mode.set(assistente.CONVERSATION_MODES[2])
                 # All four records are synthetic; seed through real validated SQLite APIs.
                 app.memory.adicionar_tarefa("GUI_SPEED_TASK", "Synthetic benchmark only", "media", "", [])
                 app.memory.criar_lembrete("GUI_SPEED_REMINDER", (dt.datetime.now() + dt.timedelta(days=7)).isoformat(timespec="minutes"))

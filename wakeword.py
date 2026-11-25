@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import queue
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -15,6 +16,27 @@ WAKE_THRESHOLD = 0.78
 WAKE_CORROBORATION = 0.68
 WAKE_COOLDOWN_SECONDS = 2.0
 _FINGERPRINT_SIZE = 93 * 40
+MODEL_FILE = "ativacao_voz.npz"
+LEGACY_MODEL_FILE = "wake_jarvis.npz"
+
+
+def model_path(data_dir: Path) -> Path:
+    """Caminho do modelo atual. Copia o arquivo antigo uma vez e nunca o apaga."""
+    new = data_dir / MODEL_FILE
+    legacy = data_dir / LEGACY_MODEL_FILE
+    if new.exists() or not legacy.exists():
+        return new
+    try:
+        shutil.copy2(legacy, new)
+    except OSError:
+        # Remove cópia parcial para que a próxima execução não use arquivo corrompido.
+        try:
+            new.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return legacy
+    return new
+
 
 def _quality_samples(samples):
     """Reject invalid/mostly clipped/impulsive audio, not classify a speaker.

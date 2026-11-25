@@ -44,7 +44,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "VALIDACAO_GUI.json"
 SOURCE_FILES = (
-    "tools/validate_gui.py", "jarvis.py", "cinematic_ui.py", "local_runtime.py",
+    "tools/validate_gui.py", "assistente.py", "cinematic_ui.py", "local_runtime.py",
     "session_policy.py", "local_assistant.py", "learning.py", "memory.py",
     "knowledge.py", "personality.py", "job_supervisor.py", "sqlite_storage.py",
     "local_providers/base.py", "local_providers/registry.py",
@@ -126,10 +126,10 @@ def noop(*_args, **_kwargs):
 
 
 class GuiScenario:
-    def __init__(self, root, app, jarvis, report, started, timeout):
+    def __init__(self, root, app, assistente, report, started, timeout):
         self.root = root
         self.app = app
-        self.jarvis = jarvis
+        self.assistente = assistente
         self.report = report
         self.started = started
         self.deadline = started + timeout
@@ -161,7 +161,7 @@ class GuiScenario:
         self.root.quit()
 
     def begin(self):
-        self.app.conversation_mode.set(self.jarvis.CONVERSATION_MODES[2])
+        self.app.conversation_mode.set(self.assistente.CONVERSATION_MODES[2])
         self.app.start_local_pipeline()
         self.worker = self.app.pipeline_thread
         require(self.worker is not None, "App did not create a local worker")
@@ -361,7 +361,7 @@ class GuiScenario:
                 # Select the actual cloud-mode UI value, but do not invoke start
                 # or send. No provider/authentication method is called.
                 self.app.mode_box.current(1)
-                require(self.app.conversation_mode.get() == self.jarvis.CONVERSATION_MODES[1],
+                require(self.app.conversation_mode.get() == self.assistente.CONVERSATION_MODES[1],
                         "Could not select cloud-mode UI after local shutdown")
                 self.report["cloud_mode_ui_selected"] = self.app.conversation_mode.get()
                 self.stage = "cloud_ui"
@@ -427,12 +427,12 @@ def run(timeout=180.0):
         stack.enter_context(patch.object(registry, "_CACHE_DIR", cache_dir))
         stack.enter_context(patch.object(registry, "_CACHE_FILE", cache_dir / "fingerprints.json"))
         import tkinter as tk
-        import jarvis
-        stack.enter_context(patch.object(jarvis, "DATA_DIR", folder))
+        import assistente
+        stack.enter_context(patch.object(assistente, "DATA_DIR", folder))
         for name in ("ensure_tray", "refresh_wake_listener", "check_reminders", "_start_pipeline_audio_capture"):
-            stack.enter_context(patch.object(jarvis.App, name, noop))
+            stack.enter_context(patch.object(assistente.App, name, noop))
         for name in ("start", "stop"):
-            stack.enter_context(patch.object(jarvis.GlobalHotkey, name, noop))
+            stack.enter_context(patch.object(assistente.GlobalHotkey, name, noop))
 
         root = app = scenario = None
         try:
@@ -442,7 +442,7 @@ def run(timeout=180.0):
             # takes ownership of report_callback_exception.
             root.report_callback_exception = lambda kind, value, trace: report["errors"].append(
                 "".join(traceback.format_exception(kind, value, trace)))
-            app = jarvis.App(root)
+            app = assistente.App(root)
             root.withdraw()
             app.speak_enabled.set(False)
             app.memory_enabled.set(True)
@@ -455,7 +455,7 @@ def run(timeout=180.0):
             require(app.ledger.path.parent == folder and app.memory.path.parent == folder,
                     "Application stores escaped the temporary directory")
             report["tk_version"] = str(root.tk.call("info", "patchlevel"))
-            scenario = GuiScenario(root, app, jarvis, report, started, timeout)
+            scenario = GuiScenario(root, app, assistente, report, started, timeout)
             root.after(0, scenario.begin)
             root.mainloop()
             report["errors"].extend(scenario.errors)

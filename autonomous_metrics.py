@@ -124,7 +124,7 @@ class MetricsLogger:
             self._close_current()
 
 
-# Instância global (inicializada pelo jarvis.py)
+# Instância global (inicializada pelo assistente.py)
 _global_logger: Optional[MetricsLogger] = None
 _logger_lock = threading.Lock()
 

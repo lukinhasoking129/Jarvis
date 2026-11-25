@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / "archive" / "cleanup_2026_11_13"
 MANIFEST = ARCHIVE / "manifest.json"
 KEEP_BATCH = {"1_INSTALAR.bat", "2_INICIAR.bat", "3_INSTALAR_MICROFONE.bat",
-              "Jarvis Central.bat", "4_TESTAR.bat"}
+              "Central.bat", "4_TESTAR.bat"}
 SCRATCH = {"debug_full.py", "debug_start.py", "quick_test.py", "restore_lib_main.py",
            "redeploy_hud.py", "generate_ico.py", "stderr.txt", "stdout.txt", "test.txt",
            "test.db", "memoria_copy.sqlite3", "memoria_test2.sqlite3", "icon_before.png"}

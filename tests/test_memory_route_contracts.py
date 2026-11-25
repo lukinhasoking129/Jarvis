@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from autonomous_mode import AutonomousConfig, LoopGuardian
 from core import build_payload
-from jarvis import App
+from assistente import App
 from knowledge import KnowledgeBase
 from learning import LearningInbox
 from local_assistant import LocalAssistant
@@ -84,7 +84,7 @@ class MemoryPromptTests(unittest.TestCase):
     def test_entrypoints_select_distinct_tabs_and_return_controller(self):
         app = App.__new__(App)
         app.busy = False
-        with patch("jarvis.show_memory_learning_dialog", return_value="controller") as show:
+        with patch("assistente.show_memory_learning_dialog", return_value="controller") as show:
             self.assertEqual(app.configure_memory(), "controller")
             show.assert_called_once_with(app, initial_tab="memories")
             show.reset_mock()
@@ -184,7 +184,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         del self.app._record_pipeline_metric  # exercise the real class method
         self.app._pipeline_context_for_turn("Prefiro respostas curtas.")
         logger = Mock()
-        with patch("jarvis.get_metrics_logger", return_value=logger):
+        with patch("assistente.get_metrics_logger", return_value=logger):
             self.app._record_pipeline_metric(
                 "tool_call", tool_name="propor_aprendizado", status="approved", success=True,
                 evidence="private input", user_prompt="private input", tool_args={"secret": "private input"})
@@ -224,7 +224,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             return result
 
         with patch("local_runtime.LocalPipelineRuntime", side_effect=runtime_factory), \
-                patch("jarvis.threading.Thread") as thread_factory, patch("jarvis.init_metrics_logger"):
+                patch("assistente.threading.Thread") as thread_factory, patch("assistente.init_metrics_logger"):
             thread_factory.return_value.is_alive.return_value = False
             app.start_local_pipeline()
             first = app._local_assistant
@@ -257,7 +257,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             app.model_profile = {**app.model_profile, "allow_cloud": True}
             app.root = Mock()
             with patch("app_advanced.runtime_llm_config", return_value=("llm:remote", {
-                    "max_tokens": 123, "temperature": 0.25})),  patch("jarvis.messagebox.askyesno", return_value=True):
+                    "max_tokens": 123, "temperature": 0.25})),  patch("assistente.messagebox.askyesno", return_value=True):
                 app.start_local_pipeline()
             self.assertFalse(runtimes[-1].config.engine_config["personal_read_shortcuts"])
             self.assertEqual(runtimes[-1].config.engine_config["max_turn_tokens"], 123)

@@ -16,12 +16,12 @@ from tools.validate_cinematic import pump, measure_layout
 
 
 def main():
-    import jarvis
+    import assistente
     from galaxy_core import GalaxyCore
     from PIL import ImageGrab
     folder = ROOT / 'validation_galaxy'
     folder.mkdir(exist_ok=True)
-    sources = ('cinematic_ui.py', 'galaxy_core.py', 'jarvis.py')
+    sources = ('cinematic_ui.py', 'galaxy_core.py', 'assistente.py')
     hashes = lambda: {n: hashlib.sha256((ROOT / n).read_bytes()).hexdigest() for n in sources}
     before = hashes()
     report = {'scope': 'Real App, temporary synthetic SQLite, no inference/network/audio', 'checks': []}
