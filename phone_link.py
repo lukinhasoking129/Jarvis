@@ -7,6 +7,7 @@ Nenhuma função pareia, lê bases privadas, mensagens, contatos ou notificaçõ
 """
 from __future__ import annotations
 
+import appearance
 import json
 import os
 import platform
@@ -25,21 +26,24 @@ $bleDriver = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\Bth
 [pscustomobject]@{ installed = [bool]$package; version = $version; ble_driver = [bool]$bleDriver } | ConvertTo-Json -Compress
 """.strip()
 
-INSTRUCTIONS = (
-    "Para iPhone, a documentação da Microsoft informa Windows 10 (atualização de maio "
-    "de 2019 ou posterior) ou Windows 11, iOS 16 ou posterior e Bluetooth Low Energy (BLE). "
-    "Confirme os requisitos atuais no link oficial e atualize o Vincular ao Celular.",
-    "Confira no aplicativo a compatibilidade do aparelho, região, Bluetooth Low Energy "
-    "(BLE) e permissões. A presença de um driver no Windows não valida o adaptador ou o telefone.",
-    "Para iniciar, clique em Abrir Vincular ao Celular, escolha iPhone e siga o QR code "
-    "e as confirmações no Windows e no iPhone. O Jarvis não realiza pareamento.",
-    "Autorize chamadas, mensagens e notificações somente se desejar. Não compartilhe "
-    "senhas, códigos de confirmação ou conteúdo privado neste diagnóstico.",
-    "Teste manualmente uma chamada, uma mensagem e uma notificação no próprio aplicativo. "
-    "O Jarvis não lê mensagens/notificações e não oferece integração direta com essas funções.",
-    "Marque resultados apenas após verificar cada função. Instalação e detecção de driver "
-    "não alteram o estado 'não testado'.",
-)
+def instructions() -> tuple:
+    """Passos do diagnóstico; o nome do assistente é lido na hora do uso."""
+    nome = appearance.assistant_name()
+    return (
+        "Para iPhone, a documentação da Microsoft informa Windows 10 (atualização de maio "
+        "de 2019 ou posterior) ou Windows 11, iOS 16 ou posterior e Bluetooth Low Energy (BLE). "
+        "Confirme os requisitos atuais no link oficial e atualize o Vincular ao Celular.",
+        "Confira no aplicativo a compatibilidade do aparelho, região, Bluetooth Low Energy "
+        "(BLE) e permissões. A presença de um driver no Windows não valida o adaptador ou o telefone.",
+        "Para iniciar, clique em Abrir Vincular ao Celular, escolha iPhone e siga o QR code "
+        f"e as confirmações no Windows e no iPhone. {nome} não realiza pareamento.",
+        "Autorize chamadas, mensagens e notificações somente se desejar. Não compartilhe "
+        "senhas, códigos de confirmação ou conteúdo privado neste diagnóstico.",
+        "Teste manualmente uma chamada, uma mensagem e uma notificação no próprio aplicativo. "
+        f"{nome} não lê mensagens/notificações e não oferece integração direta com essas funções.",
+        "Marque resultados apenas após verificar cada função. Instalação e detecção de driver "
+        "não alteram o estado 'não testado'.",
+    )
 
 
 def _powershell_path():
@@ -62,7 +66,7 @@ def detect_phone_link():
         "installed": None,
         "ble": "não verificado",
         "status": "não testado",
-        "instructions": list(INSTRUCTIONS),
+        "instructions": list(instructions()),
         "official_url": OFFICIAL_URL,
         "diagnostic": "A detecção não testa chamadas, mensagens ou notificações.",
     }

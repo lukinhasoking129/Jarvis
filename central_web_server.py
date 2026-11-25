@@ -25,7 +25,7 @@ MAX_LOGO_BYTES = 512 * 1024   # o front reduz o PNG para 256 px antes de enviar
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _HEX_COLOR = re.compile(r"#[0-9a-f]{6}")
 _APPEARANCE_COLORS = ("accent", "core", "typing", "listening", "speaking", "thinking", "background")
-_APPEARANCE_FIELDS = {"type", "name", "logo_tint", *_APPEARANCE_COLORS}
+_APPEARANCE_FIELDS = {"type", "name", "user_name", "logo_tint", *_APPEARANCE_COLORS}
 _HUB_ACTIONS = frozenset({"open_skills", "open_evolution", "open_study", "open_specialists",
                           "study_start", "study_stop", "skill_new", "skill_scan", "skill_enable"})
 _SKILL_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\.py")
@@ -150,6 +150,11 @@ def _command(body: bytes) -> dict:
             if type(command["name"]) is not str or len(command["name"]) > 200:
                 raise ValueError("invalid appearance name")
             command["name"].encode("utf-8")
+        # Nome do usuário: texto de até 200 caracteres; "" é válido (sem nome).
+        if "user_name" in command:
+            if type(command["user_name"]) is not str or len(command["user_name"]) > 200:
+                raise ValueError("invalid appearance user name")
+            command["user_name"].encode("utf-8")
         for key in _APPEARANCE_COLORS:
             if key in command and (type(command[key]) is not str
                                    or not _HEX_COLOR.fullmatch(command[key].strip().lower())):
@@ -159,7 +164,7 @@ def _command(body: bytes) -> dict:
         if "logo_tint" in command and (type(tint) is not str
                                        or (tint != "" and not _HEX_COLOR.fullmatch(tint.strip().lower()))):
             raise ValueError("invalid logo tint")
-    elif kind in ("refresh", "review", "panel", "listen", "stop", "logo_reset"):
+    elif kind in ("refresh", "review", "panel", "listen", "stop", "logo_reset", "wake_train"):
         if set(command) != {"type"}:
             raise ValueError("unexpected command fields")
     elif kind == "hub":

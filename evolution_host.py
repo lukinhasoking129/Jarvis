@@ -5,6 +5,7 @@ on the local route. No background model, dependency install or core patching.
 """
 from __future__ import annotations
 
+import appearance
 from copy import deepcopy
 import json
 import threading
@@ -90,7 +91,7 @@ def prepare_request(app, goal):
     if _contains_secret(goal):
         raise ValueError('Não inclua credenciais no pedido.')
     prompt = (
-        'Proponha uma habilidade declarativa de texto para o Jarvis. Não execute Python nem altere arquivos. '
+        'Proponha uma habilidade declarativa de texto para ' + appearance.assistant_name(app) + '. Não execute Python nem altere arquivos. '
         'Se o pedido exigir efeitos, rede, matemática ou recursos fora das operações permitidas, explique o limite sem fingir sucesso. '
         'Formato exato do spec JSON: {"name":"evo_nome","description":"descrição curta",'
         '"parameters":{"type":"object","properties":{"texto":{"type":"string"}},"required":["texto"]},'

@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Jarvis - fundacao reproduzivel / CPython 3.14 x64
+echo Instalacao reproduzivel do assistente / CPython 3.14 x64
 set "PY_CMD="
 py -3.14 -I -c "import sys,struct; assert sys.version_info[:2]==(3,14) and struct.calcsize('P')==8" >nul 2>&1
 if not errorlevel 1 set "PY_CMD=py -3.14"

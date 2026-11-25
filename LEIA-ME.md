@@ -1,4 +1,8 @@
-# Jarvis Lucas — 0.15.2
+# Jarvis — 0.15.2
+
+O nome do assistente e o nome do usuário ficam em **Central → Personalizar**. Trocar o
+nome do assistente muda o título da janela e os textos do programa; o nome do usuário
+é opcional e pode ficar vazio.
 
 ## Instalação atual — etapa 1 (16/11/2026)
 
@@ -377,7 +381,7 @@ apontadas como conflito, não usadas silenciosamente.
 Limites importantes:
 
 - não há conexão automática ao banco Oracle nem leitura do dicionário de dados;
-- ele aprende o que Lucas explicar e o que existir nas pastas autorizadas;
+- ele aprende o que o usuário explicar e o que existir nas pastas autorizadas;
 - valores de linhas, senhas, tokens, strings JDBC e credenciais não devem ser
   memorizados;
 - o índice fica em `conhecimento.sqlite3`, local e sem criptografia; proteja sua

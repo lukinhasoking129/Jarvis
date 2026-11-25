@@ -12,6 +12,7 @@ import threading
 import tkinter as tk
 from tkinter import font as tkfont, messagebox, ttk
 
+import appearance
 from memory import KINDS, KIND_LABELS, MemoryError, MemoryStore, _normalize
 
 
@@ -213,7 +214,7 @@ class MemoryLearningDialog:
             return self
         self._previous_grab = self.owner.grab_current()
         self.dialog = tk.Toplevel(self.owner)
-        self.dialog.title("Memória e aprendizado — Jarvis")
+        self.dialog.title(f"Memória e aprendizado — {appearance.assistant_name(self.app)}")
         self.dialog.geometry("920x650")
         self.dialog.minsize(800, 560)
         if self.owner.winfo_viewable():

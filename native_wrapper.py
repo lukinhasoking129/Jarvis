@@ -125,6 +125,15 @@ def get_or_build_native_app(url: str) -> Path:
     return deploy_native_hud()
 
 
+def _assistant_name_for_hud() -> str:
+    """Nome salvo do assistente para o título da janela; '' se não for possível ler."""
+    try:
+        import appearance
+        return str(appearance.assistant_name() or '')
+    except Exception:
+        return ''
+
+
 def _launch_custom(url: str):
     """Electron próprio (sem moldura, transparente). Retorna Popen ou None."""
     electron_exe = ELECTRON_BUILD_DIR / 'node_modules' / 'electron' / 'dist' / 'electron.exe'
@@ -138,6 +147,9 @@ def _launch_custom(url: str):
     for name in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH'):
         env.pop(name, None)
     env['JARVIS_HUD_URL'] = url
+    hud_name = _assistant_name_for_hud()
+    if hud_name:
+        env['JARVIS_HUD_NAME'] = hud_name
     user_data_dir = ROOT / 'data' / 'electron-cache'
     try:
         user_data_dir.mkdir(parents=True, exist_ok=True)
@@ -177,7 +189,7 @@ def _launch_sea(url: str) -> subprocess.Popen:
     except (OSError, ValueError) as exc:
         raise NativeHUDUnavailable('Não foi possível gravar targetUrl no nativefier.json.') from None
     env = os.environ.copy()
-    for name in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'JARVIS_HUD_URL'):
+    for name in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'JARVIS_HUD_URL', 'JARVIS_HUD_NAME'):
         env.pop(name, None)
     cmd = ['cmd.exe', '/c', 'start', '/wait', '', str(NATIVEFIER_EXE)]
     process = subprocess.Popen(

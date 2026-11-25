@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import appearance
 from tkinter import ttk, filedialog, messagebox, BooleanVar
 
 
@@ -26,7 +27,7 @@ def show_capabilities(app):
         'Você escolhe o JSON de cliente OAuth do tipo Desktop e autoriza no navegador. '
         'Tokens ficam protegidos pelo Windows DPAPI. Cada leitura exige confirmação; '
         'o resultado só entra no modelo local. Desconectar apaga o token local, não revoga '
-        'a permissão na sua conta Google. Não informe senha ao Jarvis.'),
+        f'a permissão na sua conta Google. Não informe senha a {appearance.assistant_name(app)}.'),
         wraplength=720, justify='left').pack(fill='x', pady=8)
     status = ttk.Label(frame, text='', wraplength=720, justify='left')
     status.pack(fill='x', pady=6)

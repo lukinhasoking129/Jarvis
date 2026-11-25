@@ -10,6 +10,8 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
+import appearance
+import assistant_names
 
 
 def _window(app, title, size="820x600"):
@@ -149,6 +151,7 @@ def personality_dialog(app):
 
     def save(reset=False):
         try:
+            previous_name = (app.profile or {}).get("nome")
             if reset:
                 if not messagebox.askyesno("Restaurar", "Restaurar o perfil padrão?", parent=dialog):
                     return
@@ -156,6 +159,8 @@ def personality_dialog(app):
             else:
                 candidate = {key: widget.get("1.0", "end").strip() for key, widget in fields.items()}
                 app.profile = app.profile_store.save(candidate)
+            # Nome do perfil virou nome do assistente (sem laço: o perfil já está salvo).
+            assistant_names.follow_profile_name(app, previous_name)
             app.status.set("Perfil salvo. Permissões de execução permanecem inalteradas.")
             dialog.destroy()
         except (ValueError, OSError) as exc:
@@ -174,7 +179,7 @@ def phone_dialog(app):
     text = ScrolledText(frame, wrap="word", height=19)
     text.pack(fill="both", expand=True)
     text.insert("end", "O pareamento, permissões, notificações, ligações e mensagens são operados no "
-                "Vincular ao Celular do Windows. Jarvis não lê mensagens nem usa uma API privada.\n\n"
+                f"Vincular ao Celular do Windows. {appearance.assistant_name(app)} não lê mensagens nem usa uma API privada.\n\n"
                 "Windows 10 (maio/2019+) ou 11, Bluetooth LE e iOS 16+ são os requisitos oficiais. "
                 "A disponibilidade real de cada recurso precisa ser testada com seu iPhone. "
                 "Notificações podem expor códigos de autenticação. Não pareie um PC compartilhado.\n\n")
@@ -246,13 +251,13 @@ def jobs_dialog(app):
             manifest = _project_manifest(root)
             names = "\n".join(entry.relative_path for entry in manifest.entries)
             if not messagebox.askyesno("Aprovar código de confiança", "Executar esta receita sobre uma cópia dos "
-                    f"{len(manifest.entries)} arquivos de código do próprio Jarvis?\n\nSHA-256: {manifest.sha256}\n"
+                    f"{len(manifest.entries)} arquivos de código de {appearance.assistant_name(app)}?\n\nSHA-256: {manifest.sha256}\n"
                     "Não execute se o projeto contiver código de terceiros não revisado. Nenhum pacote será instalado.\n\n"
                     + names[:2600], parent=dialog):
                 return
             if kind == "tests":
                 args = ("-m", "unittest", "discover", "-s", "tests", "-v")
-                timeout, title = 300, "Testes do Jarvis"
+                timeout, title = 300, f"Testes de {appearance.assistant_name(app)}"
             else:
                 # Fixed recipe. compileall compiles; it does not import the source.
                 args = ("-m", "compileall", "-q", ".")
@@ -295,7 +300,7 @@ def jobs_dialog(app):
 
     row = ttk.Frame(dialog._jarvis_footer)
     row.pack(fill="x", pady=10)
-    ttk.Button(row, text="Testes do Jarvis", command=lambda: launch("tests")).pack(side="left")
+    ttk.Button(row, text=f"Testes de {appearance.assistant_name(app)}", command=lambda: launch("tests")).pack(side="left")
     ttk.Button(row, text="Compilar fontes", command=lambda: launch("compile")).pack(side="left", padx=8)
     ttk.Button(row, text="Cancelar selecionada", command=cancel).pack(side="left")
     ttk.Button(row, text="Fechar", command=dialog.destroy).pack(side="right")

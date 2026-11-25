@@ -1,4 +1,4 @@
-Jarvis Lucas 0.15.2
+Versão 0.15.2
 
 Teia real e avisos silenciosos:
 - Relações persistidas memória-a-memória com IDs canônicos corrigidos entre SQLite e WebGL.

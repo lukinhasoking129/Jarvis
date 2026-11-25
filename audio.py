@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 
+import appearance
 from core import UserError
 
 VOICE = "pt-BR-AntonioNeural"
@@ -103,7 +104,7 @@ class Speaker:
                         success = True
                         emit("Leitura concluída.")
                     elif code == 2:
-                        emit("Instale a voz executando 1_INSTALAR.bat e reabra o Jarvis.")
+                        emit(f"Instale a voz executando 1_INSTALAR.bat e reabra {appearance.assistant_name()}.")
                     elif code == 4:
                         emit("Falha na saída de áudio do Windows. Confira o alto-falante padrão.")
                     else:
@@ -394,7 +395,7 @@ class VoiceInput:
                     wav, seconds = detector.wav()
                     emit("voice_audio", (wav, seconds))
         except ImportError:
-            emit("voice_error", "Faltam dependências de áudio. Execute 3_INSTALAR_MICROFONE.bat e reabra o Jarvis.")
+            emit("voice_error", f"Faltam dependências de áudio. Execute 3_INSTALAR_MICROFONE.bat e reabra {appearance.assistant_name()}.")
         except UserError as exc:
             emit("voice_error", str(exc))
         except Exception as exc:
