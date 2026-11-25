@@ -101,13 +101,48 @@ def _clip(value, byte_limit):
     return str(value).encode('utf-8', errors='replace')[:byte_limit].decode('utf-8', errors='ignore')
 
 
+def _is_user_label(label, app):
+    """Rótulo do usuário: 'Você', 'Usuário' ou o nome do usuário atual (comparados dobrados)."""
+    folded = appearance.fold(label)
+    if not folded:
+        return False
+    accepted = {appearance.fold('Você'), appearance.fold('Usuário')}
+    name = appearance.user_name(app)
+    if name:
+        accepted.add(appearance.fold(name))
+    accepted.discard('')
+    # Aceita também complementos como "Você (transcrição Live)": o nome seguido de espaço.
+    return any(folded == word or folded.startswith(word + ' ') for word in accepted)
+
+
+def _wake_state(app):
+    """Bloco 'wake' do snapshot; tolera apps sem ativação por voz (testes e modos parciais)."""
+    wake = getattr(app, 'wake', None)
+    trained = None
+    training = False
+    if wake is not None:
+        try:
+            value = wake.trained_name()
+            trained = value if isinstance(value, str) else None
+        except Exception:
+            trained = None
+        # Só um booleano verdadeiro conta: um objeto qualquer (ex.: Mock) não trava o botão em "Gravando…".
+        training = getattr(wake, 'training', False) is True
+    try:
+        enabled = bool(app.local_wake_enabled.get())
+    except Exception:
+        enabled = False
+    return {'trained_name': trained, 'training': training, 'enabled': enabled,
+            'last_message': str(getattr(app, '_wake_last_message', '') or '')}
+
+
 def remember(app, role, text):
     messages = getattr(app, '_central_messages', None)
     if messages is not None:
         app._central_message_count = getattr(app, '_central_message_count', 0) + 1
         clipped = _clip(text, 4096)
         label = str(role)
-        normalized = ('user' if label.casefold().startswith(('você', 'lucas')) else
+        normalized = ('user' if _is_user_label(label, app) else
                       'assistant' if appearance.is_assistant_label(
                           label, getattr(app, '_central_appearance', appearance.DEFAULT)['name']) else label)
         messages.append({'role': _clip(normalized, 80), 'text': clipped,
@@ -478,6 +513,7 @@ def snapshot(app):
     # Add system metrics (non-blocking, from background thread)
     result['system'] = get_system_snapshot()
     result['hub'] = hub_snapshot(app)
+    result['wake'] = _wake_state(app)
     result['draft_push'] = getattr(app, '_central_draft_push', 0)
     
     # Bound encoded JSON, including escaped control characters/multi-byte text.
@@ -637,6 +673,18 @@ def _command(app, command):
         server = getattr(app, '_central_server', None)
         if changed and server is not None:
             server.set_logo(app._central_logo)
+            server.publish(snapshot(app))
+    elif kind == 'wake_train':
+        # Grava com o nome já salvo; nunca durante outra gravação ou conversa.
+        busy = (getattr(app.wake, 'training', False) or getattr(app, '_pipeline_working', False)
+                or getattr(app, 'request_inflight', False) or getattr(app, '_pipeline_running', False)
+                or getattr(app, 'live_active', False) or getattr(app, 'busy', False))
+        if busy:
+            app.status.set('Já existe uma gravação ou conversa em andamento. Tente de novo quando terminar.')
+        else:
+            app.wake.train(app.audio_preference, appearance.assistant_name(app))
+        server = getattr(app, '_central_server', None)
+        if server is not None:
             server.publish(snapshot(app))
     elif kind == 'draft':
         app._central_draft = command['text']

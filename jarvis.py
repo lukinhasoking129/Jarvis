@@ -1,4 +1,4 @@
-"""Jarvis Lucas 0.15.2 — assistente residente, semântico e personalizado."""
+"""Jarvis 0.15.2 — assistente residente, semântico e personalizado."""
 from __future__ import annotations
 
 import datetime as dt
@@ -30,6 +30,8 @@ from memory_ui import show_memory_learning_dialog
 from autonomous_metrics import init_metrics_logger, get_metrics_logger
 from desktop import GlobalHotkey, StartupManager, TrayController
 from wakeword import WakeWordEngine
+import appearance
+import assistant_names
 
 
 def _resolve_data_dir() -> Path:
@@ -68,6 +70,10 @@ CONVERSATION_MODES = (
 )
 
 
+# Mensagem que wakeword.py emite quando a escuta (não a gravação) falha.
+_WAKE_LISTENER_ERROR = "A escuta local foi interrompida. Confira o microfone."
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -87,7 +93,10 @@ class App:
         from specialist_agents import SpecialistAgents
         self.specialist_agents = SpecialistAgents(DATA_DIR / "especialistas")
         self.night_study = None  # replaced after memory/knowledge construction
-        root.title("Jarvis Lucas • 0.15.2")
+        if not hasattr(self, '_central_appearance'):
+            appearance.initialize(self)
+        self._applied_assistant_name = appearance.assistant_name(self)
+        root.title(assistant_names.window_title(appearance.assistant_name(self)))
         root.configure(bg=BG)
         self.speaker = Speaker(self.events)
         self.voice = VoiceInput(self.events)
@@ -408,7 +417,7 @@ class App:
         self.chat.tag_config("user_speaker", foreground="#edbb79",
                              font=("Segoe UI Semibold", 9), spacing1=10)
         self.chat.tag_config("message", foreground=FG, spacing3=10)
-        self.append("JARVIS", "Seu espaço está pronto. Em Configurações → Sistema, escolha "
+        self.append(appearance.assistant_name(self).upper(), "Seu espaço está pronto. Em Configurações → Sistema, escolha "
                     "o modo de conversa; na Central, explore suas memórias.")
 
         utility = tk.Frame(self.body, bg=DEEP)
@@ -565,7 +574,8 @@ class App:
             lambda: self.root.after(0, self.show_window),
             lambda: self.root.after(0, self.hide_window),
             lambda: self.root.after(0, self.activate_voice),
-            lambda: self.root.after(0, self.exit_app))
+            lambda: self.root.after(0, self.exit_app),
+            name=appearance.assistant_name(self))
         if not self.tray.start():
             self.tray = None
 
@@ -598,7 +608,7 @@ class App:
             return
         if self.resident_enabled.get() and not self.exiting:
             self.root.withdraw()
-            self.status.set("Jarvis residente em segundo plano · Ctrl+Alt+J para abrir.")
+            self.status.set(f"{appearance.assistant_name(self)} residente em segundo plano · Ctrl+Alt+J para abrir.")
             self.refresh_wake_listener()
         else:
             self.close()
@@ -700,7 +710,11 @@ class App:
         from central_web_host import remember
         remember(self, who, text)
         self.chat.configure(state="normal")
-        speaker_tag = "user_speaker" if who.casefold() in ("você", "lucas", "usuario", "usuário") else "speaker"
+        who_key = who.casefold()
+        user_key = appearance.user_name(self).casefold()
+        is_user = (who_key in ("você", "usuario", "usuário") or who_key.startswith("você ")
+                   or (bool(user_key) and who_key == user_key))
+        speaker_tag = "user_speaker" if is_user else "speaker"
         self.chat.insert("end", who + "\n", speaker_tag)
         self.chat.insert("end", text + "\n\n", "message")
         self.chat.configure(state="disabled")
@@ -1108,7 +1122,7 @@ class App:
                 dismiss(self)
             return opened
         except Exception:
-            self.status.set('Não foi possível abrir a janela nativa do Jarvis. Confira o runtime instalado e tente Abrir interface novamente.')
+            self.status.set('Não foi possível abrir a janela nativa. Confira o runtime instalado e tente Abrir interface novamente.')
             self.show_recovery()
             return False
 
@@ -1248,8 +1262,8 @@ class App:
             ("web", "Pesquisa web nesta execução"),
             ("resident", "Permanecer ativo ao ocultar o painel"),
             ("notifications", "Notificar respostas e tarefas concluídas"),
-            ("local_wake", "Ativação local pela palavra “Jarvis”"),
-            ("startup", "Iniciar o Jarvis junto com o Windows"),
+            ("local_wake", f"Ativação local pela palavra “{self._wake_word_name()}”"),
+            ("startup", f"Iniciar {appearance.assistant_name(self)} junto com o Windows"),
             ("top", "Manter o painel acima das outras janelas"),
             ("autonomous", "Autonomia local · memória e pesquisa com limites"),
         ]
@@ -1288,8 +1302,10 @@ class App:
 
         action_row = ttk.Frame(frame)
         action_row.pack(fill="x", pady=(12, 0))
-        ttk.Button(action_row, text="Treinar palavra “Jarvis”",
-                   command=lambda: self.wake.train(self.audio_preference)).pack(anchor="w", pady=3)
+        self._wake_train_button = ttk.Button(
+            action_row, text=assistant_names.wake_train_text(appearance.assistant_name(self)),
+            command=lambda: self.wake.train(self.audio_preference, appearance.assistant_name(self)))
+        self._wake_train_button.pack(anchor="w", pady=3)
         ttk.Button(action_row, text="Pastas e arquivos autorizados",
                    command=lambda: self.configure_knowledge(dialog)).pack(anchor="w", pady=3)
         ttk.Button(action_row, text="Conexões, especialistas e conclusões…",
@@ -1339,7 +1355,7 @@ class App:
             dialog.destroy()
             if self.local_wake_enabled.get() and not self.wake.trained():
                 messagebox.showinfo("Palavra de ativação",
-                                    "Use Treinar palavra “Jarvis” antes de ativar a escuta local.",
+                                    "Use Gravar palavra de ativação antes de ativar a escuta local.",
                                     parent=self.root)
 
         buttons = ttk.Frame(footer)
@@ -1365,7 +1381,7 @@ class App:
 
         def add():
             selected = filedialog.askdirectory(parent=dialog,
-                                               title="Escolha uma pasta para o Jarvis conhecer")
+                                               title=f"Escolha uma pasta para {appearance.assistant_name(self)} conhecer")
             if selected and selected not in roots.get(0, "end"):
                 roots.insert("end", selected)
 
@@ -1442,7 +1458,7 @@ class App:
                     text = reminder["content"]
                     self.append("Lembrete", f"{reminder['title']}\n{text}")
                     self.status.set("Lembrete: " + reminder["title"])
-                    messagebox.showinfo("Jarvis — lembrete",
+                    messagebox.showinfo(f"{appearance.assistant_name(self)} — lembrete",
                                         f"{reminder['title']}\n\n{text}", parent=self.root)
                     self.memory.acknowledge_reminder(reminder["id"], reminder["due_at"])
                 active_title = foreground_window()[1] if os.name == "nt" else ""
@@ -1452,7 +1468,7 @@ class App:
                                 self.memory.triggered_routines(active_window=active_title)):
                     self.show_window()
                     approved = messagebox.askyesno(
-                        "Jarvis — rotina pronta",
+                        f"{appearance.assistant_name(self)} — rotina pronta",
                         f"{routine['title']}\n\n{routine['content']}\n\n"
                         "Iniciar esta rotina no modo de conversa selecionado?",
                         parent=self.root)
@@ -1466,7 +1482,7 @@ class App:
             self.root.after(15000, self.check_reminders)
 
     def _run_saved_routine(self, routine):
-        prompt = (f"Lucas autorizou agora a rotina '{routine['title']}'. "
+        prompt = (f"O usuário autorizou agora a rotina '{routine['title']}'. "
                   f"Objetivo: {routine['content']}. Apresente um plano curto e respeite "
                   "as permissões e confirmações de cada ferramenta.")
         mode = self.conversation_mode.get()
@@ -1501,7 +1517,7 @@ class App:
             import sounddevice as sd
             devices = input_devices(sd)
         except ImportError:
-            messagebox.showinfo("Áudio", "Execute 3_INSTALAR_MICROFONE.bat e reabra o Jarvis.")
+            messagebox.showinfo("Áudio", f"Execute 3_INSTALAR_MICROFONE.bat e reabra {appearance.assistant_name(self)}.")
             return
         except Exception:
             messagebox.showerror("Áudio", "Não consegui listar as entradas. Confira os dispositivos de som do Windows.")
@@ -1578,7 +1594,7 @@ class App:
         ttk.Button(row, text="Salvar", command=save).pack(side="left")
         ttk.Button(row, text="Salvar e testar microfone", command=lambda: save(True)).pack(side="left", padx=6)
         ttk.Button(row, text="Testar voz Antônio", command=lambda: self.speaker.say(
-            "Olá, Lucas. Eu sou o Jarvis. Esta é minha nova voz, em português brasileiro.")).pack(side="left")
+            self._voice_test_phrase())).pack(side="left")
         dialog.grab_set()
 
     def start_conversation(self):
@@ -1678,6 +1694,24 @@ class App:
             startup_prompt=startup_prompt,
             profile_prompt=self._live_profile_prompt())
 
+    def apply_appearance(self, data):
+        """Gancho de appearance.apply: nome novo vai ao perfil, ao título e aos avisos."""
+        assistant_names.apply_to_app(self, data)
+
+    def _wake_word_name(self):
+        """Palavra gravada para a ativação por voz; sem texto gravado, o nome do assistente."""
+        try:
+            trained = self.wake.trained_name()
+        except Exception:
+            trained = None
+        return trained if isinstance(trained, str) and trained else appearance.assistant_name(self)
+
+    def _voice_test_phrase(self):
+        name = appearance.assistant_name(self)
+        user = appearance.user_name(self)
+        greeting = f"Olá, {user}." if user else "Olá."
+        return f"{greeting} Aqui é {name}. Esta é minha nova voz, em português brasileiro."
+
     def _live_profile_prompt(self):
         from live_audio import live_system
         return compose_prompt(live_system(
@@ -1691,7 +1725,9 @@ class App:
             memory_context=("Contexto revisado será anexado pelo worker; não é fala de entrada."
                             if self.memory_enabled.get() else ""),
             semantic_enabled=self.semantic_ui_enabled.get(),
-            vision_scope=self.vision_scope.get()), dict(self.profile))
+            vision_scope=self.vision_scope.get(),
+            assistant_name=appearance.assistant_name(self),
+            user_name=appearance.user_name(self)), dict(self.profile))
 
     def start_local_pipeline(self, startup_prompt=None):
         """Build, use and shut down the local providers on one worker loop."""
@@ -1896,12 +1932,14 @@ class App:
             voice={'stt': 'Whisper CPU', 'tts': 'Piper instalado ou texto',
                    'input': 'seleção explícita', 'output': 'seleção explícita'},
             privacy_domain='remote' if profile.get('allow_cloud') else 'local',
-            limits={'max_tools': 64, 'max_tool_calls': 8})
+            limits={'max_tools': 64, 'max_tool_calls': 8},
+            assistant_name=appearance.assistant_name(self))
         return identity + '\n\n' + get_system_prompt(
             "autonomous" if policy.get("autonomous", False) else "local",
             getattr(self, "profile", None),
             memory_enabled=bool(assistant and assistant.memory_enabled),
-            web_enabled=bool(assistant and assistant.web and assistant.web.enabled), tools=tools)
+            web_enabled=bool(assistant and assistant.web and assistant.web.enabled), tools=tools,
+            assistant_name=appearance.assistant_name(self), user_name=appearance.user_name(self))
 
     def _pipeline_context_for_turn(self, text):
         """Run once per input on the worker, including turns without tools."""
@@ -2395,7 +2433,7 @@ class App:
             memory_context = self.memory.context_for_prompt(query=prompt) if memory_active else ""
         except Exception:
             messagebox.showerror("Memória", "Não consegui ler a memória local. Desative a memória "
-                                     "ou confira a pasta de dados do Jarvis.")
+                                     "ou confira a pasta de dados.")
             return
         try:
             knowledge_context = self.knowledge.context_for_prompt(prompt)
@@ -2424,7 +2462,7 @@ class App:
         stop_remote(self)
         self.set_busy(True)
         self.status.set(f"Consultando {connection.label} e medindo consumo…")
-        self.append("Lucas", (f"[Áudio enviado diretamente · {audio_seconds:.1f}s] " if audio is not None else "")
+        self.append(assistant_names.user_label(appearance.user_name(self)), (f"[Áudio enviado diretamente · {audio_seconds:.1f}s] " if audio is not None else "")
                     + prompt + (f"\n[Captura: {captured_at}]" if screenshot else ""))
         self.prompt.delete("1.0", "end")
         self.clear_capture()
@@ -2436,7 +2474,9 @@ class App:
                                               cancel_event=request_cancel,
                                               memory_context=memory_context,
                                               learning_enabled=memory_active and audio is None,
-                                              knowledge_context=knowledge_context, profile=profile)
+                                              knowledge_context=knowledge_context, profile=profile,
+                                              assistant_name=appearance.assistant_name(self),
+                                              user_name=appearance.user_name(self))
                 memories_saved = self._queue_economic_learning(
                     context.get("memory_updates"), economic_policy, economic_turn, request_cancel)
                 remembered = ("[Resumo do pedido falado] " + context.get("user_summary", "Conteúdo indisponível.")) if audio is not None else prompt
@@ -2546,10 +2586,10 @@ class App:
                         self.status.set("Ao vivo. Pode continuar falando.")
                     elif live_kind == "interrupted":
                         self.speech_status.set(value)
-                        self.status.set("Você interrompeu o Jarvis; continue falando.")
+                        self.status.set(f"Você interrompeu {appearance.assistant_name(self)}; continue falando.")
                     elif live_kind == "turn":
                         self.last_answer = value
-                        self.append("Jarvis ao vivo", value)
+                        self.append(f"{appearance.assistant_name(self)} ao vivo", value)
                         self._completion_notice("live:" + str(__import__("time").monotonic_ns()), "Resposta ao vivo pronta")
                     elif live_kind == "vision":
                         if value == 1:
@@ -2573,7 +2613,7 @@ class App:
                             prompt += ("\n\nDepois de confirmar, você terá 3 segundos para "
                                        "selecionar a janela de destino.")
                         approved = messagebox.askyesno(
-                            "Jarvis — confirmar ação local", prompt + "\n\nExecutar?",
+                            f"{appearance.assistant_name(self)} — confirmar ação local", prompt + "\n\nExecutar?",
                             parent=self.root)
                         value.decide(approved)
                         self.status.set("Ação autorizada; executando…" if approved
@@ -2637,7 +2677,7 @@ class App:
                     self.history.append((prompt + note, answer))
                     self.history = self.history[-4:]
                     self.last_answer = answer
-                    self.append("Jarvis", answer)
+                    self.append(appearance.assistant_name(self), answer)
                     self._completion_notice("economic:" + str(__import__("time").monotonic_ns()), "Resposta pronta")
                     fee = f"US$ {amount:.6f}" if amount is not None else "reserva mantida, custo não confirmado"
                     learned = (f" · {memories_saved} proposta(s) pendente(s) de revisão"
@@ -2755,17 +2795,28 @@ class App:
                 elif kind == "system_notice":
                     self.append("Aviso do sistema", value)
                 elif kind == "wake_detected":
-                    self.status.set(f"Palavra Jarvis reconhecida localmente ({value:.0%}).")
+                    self.status.set(
+                        f"Palavra “{self._wake_word_name()}” reconhecida localmente ({value:.0%}).")
                     self.activate_voice()
-                elif kind in ("wake_state", "wake_training"):
+                elif kind == "wake_state":
+                    self.status.set(value)
+                elif kind == "wake_training":
+                    self._wake_last_message = value
                     self.status.set(value)
                 elif kind == "wake_trained":
+                    self._wake_last_message = value
                     self.status.set(value)
                     self.local_wake_enabled.set(True)
                     self.save_audio_preferences()
                     self.root.after(500, self.refresh_wake_listener)
                 elif kind == "wake_error":
+                    self._wake_last_message = value
                     self.append("Aviso da ativação local", value)
+                    self.status.set(value)
+                    # A escuta anterior volta, mas não quando é a própria escuta que falha
+                    # (laço de religar a cada 500 ms com microfone quebrado).
+                    if value != _WAKE_LISTENER_ERROR:
+                        self.root.after(500, self.refresh_wake_listener)
                 elif kind == "knowledge_progress":
                     self.status.set(value)
                 elif kind == "knowledge_indexed":
@@ -2858,10 +2909,10 @@ class App:
                 elif kind == "response":
                     if value.text:
                         if value.role == 'model' and getattr(value, 'meta', {}).get('acknowledgement'):
-                            self.append('Jarvis — recebido', value.text)
+                            self.append(f"{appearance.assistant_name(self)} — recebido", value.text)
                         elif value.role == "model":
                             self.last_answer = value.text
-                            self.append("Jarvis local", value.text)
+                            self.append(f"{appearance.assistant_name(self)} local", value.text)
                             self._completion_notice("local:" + str(__import__("time").monotonic_ns()), "Resposta local pronta")
                         elif value.role == "user":
                             self.append("Você (transcrição local)", value.text)
@@ -2875,7 +2926,7 @@ class App:
                     if value.focus_sensitive:
                         prompt += "\n\nApós confirmar, você terá 3 segundos para selecionar a janela."
                     value.decide(messagebox.askyesno(
-                        "Jarvis — confirmar ação local", prompt + "\n\nExecutar?", parent=self.root))
+                        f"{appearance.assistant_name(self)} — confirmar ação local", prompt + "\n\nExecutar?", parent=self.root))
                 elif kind in ("learning_pending", "learning_approved"):
                     self._node_notice(value)
                     title = "Memória ativa — aprovação automática" if kind == "learning_approved" else "Aprendizado pendente"
@@ -3015,7 +3066,7 @@ def main():
         import traceback
         error_msg = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
-        messagebox.showerror("Jarvis", f"Erro ao iniciar: {error_msg}\n\n"
+        messagebox.showerror("Assistente", f"Erro ao iniciar: {error_msg}\n\n"
                              f"Confira a pasta %LOCALAPPDATA%\\JarvisLucas e tente novamente.")
         root.destroy()
         return

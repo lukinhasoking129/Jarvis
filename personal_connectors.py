@@ -33,6 +33,8 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 import webbrowser
 
+import appearance
+
 GOOGLE_SCOPES = {
     "calendar": "https://www.googleapis.com/auth/calendar.readonly",
     "gmail": "https://www.googleapis.com/auth/gmail.readonly",
@@ -493,14 +495,14 @@ class GooglePersonalConnector:
                     credentials = flow.run_local_server(
                         host="127.0.0.1", port=0, open_browser=True, timeout_seconds=180,
                         authorization_prompt_message="",  # never print authorization URL/codes
-                        success_message="Autorização recebida. Pode fechar esta janela e voltar ao Jarvis.",
+                        success_message=f"Autorização recebida. Pode fechar esta janela e voltar para {appearance.assistant_name()}.",
                         access_type="offline", prompt="consent", include_granted_scopes="false",
                     )
                 self._save_credentials(credentials, selected)
             except ConnectorError:
                 raise
             except ImportError:
-                raise ConnectorError("Dependência opcional google-auth-oauthlib indisponível; instale-a no ambiente do Jarvis.") from None
+                raise ConnectorError(f"Dependência opcional google-auth-oauthlib indisponível; instale-a no ambiente de {appearance.assistant_name()}.") from None
             except Exception:
                 raise ConnectorError("OAuth Google não concluído (cancelado, expirado ou indisponível).") from None
             return self.status()
@@ -553,7 +555,7 @@ class GooglePersonalConnector:
         except ConnectorError:
             raise
         except ImportError:
-            raise ConnectorError("Dependências Google OAuth indisponíveis no ambiente do Jarvis.") from None
+            raise ConnectorError(f"Dependências Google OAuth indisponíveis no ambiente de {appearance.assistant_name()}.") from None
         except Exception:
             raise ConnectorError("Autorização Google expirada ou inválida; reconecte pela interface.") from None
 
@@ -835,6 +837,6 @@ class SocialPersonalConnectors:
             raise ConnectorError("Link oficial não configurado explicitamente.")
         try:
             return {"opened": bool(webbrowser.open(self._links[service])), "integration": False,
-                    "message": "Apenas página oficial; o Jarvis não lê a conta social."}
+                    "message": f"Apenas página oficial; {appearance.assistant_name()} não lê a conta social."}
         except Exception:
             raise ConnectorError("Não foi possível abrir a página oficial.") from None

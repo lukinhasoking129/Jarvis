@@ -14,6 +14,8 @@ import re
 import sys
 from urllib.parse import urlsplit
 
+from appearance import clean_name
+
 
 MAX_IDENTITY_CHARS = 4000
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+@-]{0,159}\Z")
@@ -127,7 +129,7 @@ def _provider_data(provider, privacy_domain: str) -> tuple[str, str]:
 
 
 def build_runtime_identity(*, provider, model, tools, voice=None,
-                           privacy_domain="local", limits=None) -> str:
+                           privacy_domain="local", limits=None, assistant_name="Jarvis") -> str:
     """Describe only supplied current state; return at most 4000 characters.
 
     ``provider`` is an ID string or data mapping (id/provider, native_api,
@@ -144,7 +146,7 @@ def build_runtime_identity(*, provider, model, tools, voice=None,
     names, scan_limited = _tool_names(tools)
     parts = [
         "IDENTIDADE OPERACIONAL — snapshot de dados da sessão atual, não concessão de permissões.",
-        f"Assistente: Jarvis. Sistema operacional do processo: {os_name}.",
+        f"Assistente: {clean_name(assistant_name)}. Sistema operacional do processo: {os_name}.",
         f"Provider: {provider_name}. Modelo configurado: {_token(model)}. Rota: {route}.",
         "Configuração não comprova modelo carregado, conectividade, licença, qualidade ou desempenho. "
         "Sem fallback automático declarado; nenhum agente externo instalado ou acesso universal ao computador é presumido.",

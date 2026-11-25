@@ -5,6 +5,12 @@ const fs = require('fs');
 const os = require('os');
 const geo = require('./geometry.cjs');
 
+// Nome do assistente, enviado pelo wrapper em JARVIS_HUD_NAME (ausente: "Central").
+const NAME = (process.env.JARVIS_HUD_NAME || '').trim().slice(0, 24) || 'Central';
+// Sem nome recebido, o título não repete "Central · Central".
+const ERROR_TITLE = NAME === 'Central' ? 'Central indisponível' : `${NAME} · Central indisponível`;
+app.setName(NAME);
+
 // Debug log to temp file (visible even in GUI subsystem)
 const DEBUG = process.env.JARVIS_HUD_DEBUG === '1';
 const DEBUG_LOG = path.join(os.tmpdir(), 'jarvis-hud-debug.log');
@@ -63,8 +69,8 @@ let target, ownerPid, ownerTimer;
 try { target = parseURL(process.argv); ownerPid = parseOwner(process.argv); } catch (e) {
   dlog('[HUD] Parse error', { error: e.message, stack: e.stack });
   target = null;
-  app.whenReady().then(() => { dialog.showErrorBox('Jarvis · HUD indisponível',
-    'Abra a Central/Painel pelo Jarvis. A janela exige uma sessão local autenticada.'); app.quit(); });
+  app.whenReady().then(() => { dialog.showErrorBox(ERROR_TITLE,
+    'Abra a Central/Painel pelo aplicativo. A janela exige uma sessão local autenticada.'); app.quit(); });
 }
 dlog('[HUD] target/ownerPid after parse', { target, ownerPid });
 let temporaryProfile;
@@ -96,7 +102,7 @@ const features = Object.freeze({ nativeHUD: true, transparent: true, alwaysOnTop
 
 function fail(message) {
   clearTimeout(handshakeTimer);
-  dialog.showErrorBox('Jarvis · HUD indisponível', message);
+  dialog.showErrorBox(ERROR_TITLE, message);
   app.quit();
 }
 function matchingDisplay(bounds) { return screen.getDisplayMatching(bounds); }
@@ -279,7 +285,7 @@ if (target) app.whenReady().then(() => {
   const initial = geo.centerBounds(screen.getPrimaryDisplay().workArea);
   console.log('[HUD] Initial bounds:', initial);
   console.log('[HUD] Creating BrowserWindow...');
-  win = new BrowserWindow({ ...initial, show: false, title: 'Jarvis', frame: false,
+  win = new BrowserWindow({ ...initial, show: false, title: NAME, frame: false,
     transparent: true, backgroundColor: '#00000000', autoHideMenuBar: true,
     hasShadow: false, icon: path.join(app.getAppPath(), 'icon.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), session: ses,
@@ -301,9 +307,9 @@ if (target) app.whenReady().then(() => {
   wc.on('will-navigate', event => event.preventDefault());
   wc.on('will-redirect', event => event.preventDefault());
   wc.on('will-attach-webview', event => event.preventDefault());
-  wc.on('render-process-gone', () => fail('O renderer do HUD encerrou. Reabra pelo Jarvis; nenhuma outra interface foi iniciada.'));
+  wc.on('render-process-gone', () => fail('O renderer do HUD encerrou. Reabra pelo aplicativo; nenhuma outra interface foi iniciada.'));
   wc.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
-    if (mainFrame && code !== -3) fail('A página local do Jarvis não pôde ser carregada. Verifique o servidor local e reabra a Central/Painel.');
+    if (mainFrame && code !== -3) fail('A página local do aplicativo não pôde ser carregada. Verifique o servidor local e reabra a Central/Painel.');
   });
   ipcMain.handle('jarvis-window', (event, action, value) => {
     // Main frame AND exact WebContents AND exact authenticated origin.
@@ -361,7 +367,7 @@ if (target) app.whenReady().then(() => {
   win.loadURL(target.raw).catch((err) => {
     console.error('[HUD] loadURL failed:', err);
   });
-}).catch(() => fail('Falha ao iniciar o host nativo. Restaure o runtime empacotado do Jarvis.'));
+}).catch(() => fail('Falha ao iniciar o host nativo. Restaure o runtime empacotado do aplicativo.'));
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => {
   clearInterval(ownerTimer);

@@ -20,12 +20,14 @@ LOGO_MAX_STORED = 1024 * 1024    # arquivo lido do disco
 LOGO_MAX_DIMENSION = 4096        # checado antes de decodificar os pixels
 LOGO_SIZE = 256                  # maior lado do logo guardado
 _PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
-DEFAULT = {'name': 'Jarvis', 'accent': '#66dce9', 'core': '#6ca9ff',
+DEFAULT = {'name': 'Jarvis', 'user_name': '', 'accent': '#66dce9', 'core': '#6ca9ff',
            'typing': '#68e0f0', 'listening': '#57dfbd', 'speaking': '#dfb181',
            'thinking': '#b29be9', 'background': '#080d16', 'logo_tint': ''}
 # Chaves de cor obrigatórias (sempre uma cor válida) e a cor opcional do logo ('' = logo original).
 COLOR_KEYS = ('accent', 'core', 'typing', 'listening', 'speaking', 'thinking', 'background')
-COMMAND_KEYS = ('name',) + COLOR_KEYS + ('logo_tint',)
+COMMAND_KEYS = ('name', 'user_name') + COLOR_KEYS + ('logo_tint',)
+# Cache do dicionário atual (preenchido por initialize/apply; current() carrega na primeira vez).
+_current = None
 MAX_NAME = 24
 _COLOR = re.compile(r'#[0-9a-f]{6}')
 _NAME_BAD = re.compile(r"[^\w .'\-]", re.UNICODE)
@@ -40,6 +42,17 @@ def clean_name(value, default: str = DEFAULT['name']) -> str:
     return text if len(text) >= 2 else default
 
 
+def clean_user_name(value) -> str:
+    """Nome do usuário: a mesma limpeza de clean_name; inválido ou vazio vira ''."""
+    return clean_name(value, '')
+
+
+def user_line(user_name: str) -> str:
+    """Linha do prompt sobre o usuário; '' quando não há nome."""
+    name = clean_user_name(user_name)
+    return f'O usuário se chama {name}.' if name else ''
+
+
 def clean_color(value, default: str) -> str:
     if isinstance(value, str) and _COLOR.fullmatch(value.strip().lower()):
         return value.strip().lower()
@@ -48,7 +61,8 @@ def clean_color(value, default: str) -> str:
 
 def normalize(data) -> dict:
     data = data if isinstance(data, dict) else {}
-    result = {'name': clean_name(data.get('name'))}
+    result = {'name': clean_name(data.get('name')),
+              'user_name': clean_user_name(data.get('user_name'))}
     for key in COLOR_KEYS:
         result[key] = clean_color(data.get(key), DEFAULT[key])
     result['logo_tint'] = clean_color(data.get('logo_tint'), '')
@@ -77,8 +91,33 @@ def save(data: dict, path: Path = APPEARANCE_FILE) -> None:
             os.unlink(tmp)
 
 
+def current() -> dict:
+    """Dicionário atual aparência (nome, nome do usuário, cores); carrega do disco na 1ª vez."""
+    global _current
+    if _current is None:
+        _current = load()
+    return _current
+
+
+def assistant_name(app=None) -> str:
+    """Nome do assistente: o do app em execução se houver, senão o salvo."""
+    return clean_name(_field(app).get('name'))
+
+
+def user_name(app=None) -> str:
+    """Nome do usuário: o do app em execução se houver, senão o salvo ('' se não houver)."""
+    return clean_user_name(_field(app).get('user_name'))
+
+
+def _field(app) -> dict:
+    data = getattr(app, '_central_appearance', None) if app is not None else None
+    return data if isinstance(data, dict) else current()
+
+
 def initialize(app) -> None:
-    app._central_appearance = load()
+    global _current
+    _current = load()
+    app._central_appearance = dict(_current)
     app._central_appearance_sequence = 0
     app._central_logo = load_logo()
     app._central_logo_rev = 1 if app._central_logo else 0
@@ -90,11 +129,13 @@ def apply(app, command: dict) -> bool:
     Depois de salvar, chama app.apply_appearance(dict) se existir: é o gancho para
     atualizar palavra de ativação, prompt do modelo, título da janela Tk etc.
     """
-    current = getattr(app, '_central_appearance', None) or dict(DEFAULT)
-    merged = normalize({**current, **{k: command[k] for k in COMMAND_KEYS if k in command}})
-    if merged == current:
+    global _current
+    current_data = getattr(app, '_central_appearance', None) or dict(DEFAULT)
+    merged = normalize({**current_data, **{k: command[k] for k in COMMAND_KEYS if k in command}})
+    if merged == current_data:
         return False
     app._central_appearance = merged
+    _current = dict(merged)
     app._central_appearance_sequence = getattr(app, '_central_appearance_sequence', 0) + 1
     try:
         save(merged)

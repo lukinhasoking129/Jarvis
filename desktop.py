@@ -179,12 +179,38 @@ class GlobalHotkey:
 
 
 class TrayController:
-    def __init__(self, on_show, on_hide, on_listen, on_exit):
+    def __init__(self, on_show, on_hide, on_listen, on_exit, name='Jarvis'):
         self.on_show = on_show
         self.on_hide = on_hide
         self.on_listen = on_listen
         self.on_exit = on_exit
+        self.name = name
         self.icon = None
+
+    def _menu(self):
+        import pystray
+        return pystray.Menu(
+            pystray.MenuItem(f"Abrir {self.name}", lambda icon, item: self.on_show(), default=True),
+            pystray.MenuItem("Falar agora", lambda icon, item: self.on_listen()),
+            pystray.MenuItem("Ocultar", lambda icon, item: self.on_hide()),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Sair", lambda icon, item: self.on_exit()),
+        )
+
+    def set_name(self, name):
+        """Guarda o nome; com ícone ativo, troca a dica e o menu. Best-effort, nunca levanta."""
+        self.name = name
+        icon = self.icon
+        if icon is None:
+            return
+        try:
+            icon.title = name
+            icon.menu = self._menu()
+            update = getattr(icon, "update_menu", None)
+            if callable(update):
+                update()
+        except Exception:
+            pass
 
     @staticmethod
     def _image():
@@ -202,14 +228,7 @@ class TrayController:
             return False
         try:
             import pystray
-            menu = pystray.Menu(
-                pystray.MenuItem("Abrir Jarvis", lambda icon, item: self.on_show(), default=True),
-                pystray.MenuItem("Falar agora", lambda icon, item: self.on_listen()),
-                pystray.MenuItem("Ocultar", lambda icon, item: self.on_hide()),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Sair", lambda icon, item: self.on_exit()),
-            )
-            self.icon = pystray.Icon("JarvisLucas", self._image(), "Jarvis Lucas", menu)
+            self.icon = pystray.Icon("JarvisLucas", self._image(), self.name, self._menu())
             # run_detached starts a background thread; wrap to catch sandbox permission errors
             def _run_wrapped():
                 try:
@@ -231,12 +250,12 @@ class TrayController:
             self.icon = None
             return False
 
-    def notify(self, message, title="Jarvis"):
+    def notify(self, message, title=None):
         """Best-effort OS notification. Never place private responses in toasts."""
         if self.icon is None:
             return False
         try:
-            self.icon.notify(str(message)[:200], str(title)[:80])
+            self.icon.notify(str(message)[:200], str(self.name if title is None else title)[:80])
             return True
         except Exception:
             return False

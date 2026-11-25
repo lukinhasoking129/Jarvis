@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import queue
+import appearance
 import re
 import threading
 import tkinter as tk
@@ -134,7 +135,7 @@ def show_specialists(app):
             except ValueError:
                 pass
         model_label.configure(text=f"Modelo: {service.model}" + (
-            " (do perfil do Jarvis)" if name == service.model else " (padrão do módulo)"))
+            f" (perfil de {appearance.assistant_name(app)})" if name == service.model else " (padrão do módulo)"))
 
     status_line = ttk.Label(frame, text="", wraplength=820, justify="left")
     status_line.pack(fill="x", pady=4)

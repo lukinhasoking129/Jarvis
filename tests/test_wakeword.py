@@ -2,14 +2,23 @@ import queue
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
+import wakeword
 from wakeword import (WakeWordEngine, WAKE_COOLDOWN_SECONDS, _match_score,
                       fingerprint, similarity, utterances)
+
+
+def drain(events):
+    items = []
+    while not events.empty():
+        items.append(events.get_nowait())
+    return items
 
 
 def word_signal(frequency=420, rate=16000):
@@ -145,6 +154,143 @@ class WakeEngineGuardTests(unittest.TestCase):
         self.assertEqual(len(checks), 1)
         np.testing.assert_array_equal(checks[0], np.full(480, 2, dtype="float32"))
         self.assertTrue(engine.stop_event.is_set())
+
+
+class OneBlockStream:
+    """Entrega um único bloco de silêncio ao laço, sem dispositivo real."""
+
+    def __init__(self, *, callback, **kwargs):
+        self.callback = callback
+
+    def __enter__(self):
+        self.callback(np.ones((480, 1), dtype="float32"), 480, None, None)
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class EmptyStream:
+    def __init__(self, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class WakeCacheRegressionTests(unittest.TestCase):
+    def test_cache_does_not_bypass_threshold_after_accepted_trigger(self):
+        # Antes da correção: a segunda escuta, dentro de 1 hora, disparava
+        # wake_detected pelo cache sem conferir a pontuação (.10 < limiar).
+        times = iter([100., 200.])
+        calls = []
+        second_scored = threading.Event()
+
+        def score(candidate, templates):
+            calls.append(None)
+            if len(calls) == 1:
+                return .95
+            second_scored.set()
+            return .10
+
+        engine = WakeWordEngine(Path("never-load-model.npz"), queue.Queue(),
+                                clock=lambda: next(times))
+        templates = np.vstack([fingerprint(word_signal())] * 3)
+        with patch.object(engine, "_templates", return_value=templates), \
+             patch("wakeword.resolve_device", return_value=None), \
+             patch("wakeword.input_rate", return_value=16000), \
+             patch("wakeword.utterances", return_value=[word_signal()]), \
+             patch("wakeword._match_score", side_effect=score), \
+             patch.dict(sys.modules, {"sounddevice": SimpleNamespace(InputStream=OneBlockStream)}):
+            self.assertTrue(engine.start())
+            engine.thread.join(2)
+            first = drain(engine.events)
+            self.assertTrue(engine.start())
+            self.assertTrue(second_scored.wait(2), "a segunda escuta não chegou à pontuação")
+            engine.stop()
+            engine.thread.join(2)
+            second = drain(engine.events)
+        self.assertEqual([value for kind, value in first if kind == "wake_detected"], [.95])
+        self.assertEqual([kind for kind, _ in second if kind == "wake_detected"], [])
+
+    def test_wake_cache_helpers_removed(self):
+        for name in ("_WAKE_CACHE", "_WAKE_CACHE_TTL", "_WAKE_CACHE_LOCK", "_wake_cache_key",
+                     "_wake_cache_get", "_wake_cache_set"):
+            self.assertNotIn(name, dir(wakeword))
+
+
+class WakeTrainingNameTests(unittest.TestCase):
+    def run_train(self, engine, name, segments):
+        seen = []
+
+        def rec(frames, **kwargs):
+            seen.append(engine.training)
+            return np.zeros((frames, 1), dtype="float32")
+
+        fake = SimpleNamespace(rec=rec, wait=lambda: None)
+        with patch("wakeword.resolve_device", return_value=None), \
+             patch("wakeword.input_rate", return_value=16000), \
+             patch("wakeword.utterances", return_value=segments), \
+             patch.dict(sys.modules, {"sounddevice": fake}):
+            self.assertTrue(engine.train(name=name))
+            engine.thread.join(5)
+        return seen
+
+    def test_train_saves_name_and_reports_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            seen = self.run_train(engine, "Sexta", [word_signal(), word_signal(), word_signal()])
+            self.assertEqual(seen, [True])
+            self.assertFalse(engine.training)
+            self.assertEqual(engine.trained_name(), "Sexta")
+            with np.load(engine.model_path, allow_pickle=False) as stored:
+                self.assertEqual(str(stored["name"]), "Sexta")
+            messages = drain(engine.events)
+            self.assertIn(("wake_training", "Diga “Sexta” três vezes, pausando entre elas…"), messages)
+            self.assertIn(("wake_trained", "Palavra local “Sexta” configurada."), messages)
+
+    def test_npz_with_only_templates_means_jarvis(self):
+        with tempfile.TemporaryDirectory() as folder:
+            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            np.savez_compressed(engine.model_path,
+                                templates=np.vstack([fingerprint(word_signal())] * 3))
+            self.assertEqual(engine.trained_name(), "Jarvis")
+
+    def test_missing_file_means_no_trained_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            self.assertIsNone(engine.trained_name())
+
+    def test_training_flag_returns_to_false_after_failure_and_keeps_old_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            np.savez_compressed(engine.model_path,
+                                templates=np.vstack([fingerprint(word_signal())] * 3),
+                                name=np.array("Jarvis"))
+            seen = self.run_train(engine, "Sexta", [])
+            self.assertEqual(seen, [True])
+            self.assertFalse(engine.training)
+            self.assertEqual(engine.trained_name(), "Jarvis")
+            kinds = [kind for kind, _ in drain(engine.events)]
+            self.assertIn("wake_error", kinds)
+
+    def test_start_announces_saved_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            np.savez_compressed(engine.model_path,
+                                templates=np.vstack([fingerprint(word_signal())] * 3),
+                                name=np.array("Sexta"))
+            with patch("wakeword.resolve_device", return_value=None), \
+                 patch("wakeword.input_rate", return_value=16000), \
+                 patch.dict(sys.modules, {"sounddevice": SimpleNamespace(InputStream=EmptyStream)}):
+                self.assertTrue(engine.start())
+                engine.stop()
+                engine.thread.join(2)
+            states = [value for kind, value in drain(engine.events) if kind == "wake_state"]
+            self.assertIn("Aguardando “Sexta” localmente.", states)
 
 
 if __name__ == "__main__":

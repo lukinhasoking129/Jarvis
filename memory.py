@@ -39,7 +39,7 @@ KIND_LABELS = {
 MEMORY_DECLARATIONS = [
     {
         "name": "registrar_memoria",
-        "description": ("Guarda localmente um fato durável e útil sobre Lucas. Use uma vez quando "
+        "description": ("Guarda localmente um fato durável e útil sobre o usuário. Use uma vez quando "
                         "ele revelar claramente uma preferência estável, uma decisão ou estado de "
                         "projeto, ou quando corrigir algo que o Jarvis deve aprender. Não guarde "
                         "conversa casual, hipóteses, dados de terceiros, senhas ou credenciais."),
@@ -56,7 +56,7 @@ MEMORY_DECLARATIONS = [
     },
     {
         "name": "criar_lembrete",
-        "description": ("Cria ou atualiza um lembrete local somente quando Lucas pedir. 'quando' "
+        "description": ("Cria ou atualiza um lembrete local somente quando o usuário pedir. 'quando' "
                         "é opcional e, quando usado, deve ser data/hora local ISO no formato "
                         "AAAA-MM-DDTHH:MM. O aviso aparece quando o Jarvis estiver aberto."),
         "parameters": {
@@ -71,7 +71,7 @@ MEMORY_DECLARATIONS = [
     },
     {
         "name": "criar_rotina",
-        "description": ("Cria ou atualiza um comando personalizado somente quando Lucas definir "
+        "description": ("Cria ou atualiza um comando personalizado somente quando o usuário definir "
                         "uma frase gatilho e as ações desejadas. Opcionalmente agenda por horário "
                         "local HH:MM ou pela abertura de um aplicativo. Gatilhos automáticos sempre "
                         "pedem autorização antes de iniciar. As ações continuam limitadas às "
@@ -90,7 +90,7 @@ MEMORY_DECLARATIONS = [
     },
     {
         "name": "esquecer_memoria",
-        "description": ("Desativa uma memória pelo tipo e título. Use somente quando Lucas pedir "
+        "description": ("Desativa uma memória pelo tipo e título. Use somente quando o usuário pedir "
                         "explicitamente para esquecer, remover ou apagar essa memória."),
         "parameters": {
             "type": "OBJECT",
@@ -103,7 +103,7 @@ MEMORY_DECLARATIONS = [
     },
     {
         "name": "registrar_conhecimento_sql",
-        "description": ("Guarda conhecimento técnico durável fornecido por Lucas sobre seu trabalho "
+        "description": ("Guarda conhecimento técnico durável fornecido pelo usuário sobre seu trabalho "
                         "no SQL Developer: tabelas/views e colunas, relações/chaves, consultas úteis "
                         "ou regras SQL/PLSQL. Atualize pelo mesmo nome quando ele corrigir a estrutura. "
                         "Não guarde valores de linhas, credenciais ou strings de conexão."),
@@ -655,7 +655,7 @@ class MemoryStore:
                 automatic += f"; horário {record['schedule_time']}"
             if record.get("watch_app"):
                 automatic += f"; ao abrir {record['watch_app']}"
-            return (f"[{label}] {record['title']} — quando Lucas disser "
+            return (f"[{label}] {record['title']} — quando o usuário disser "
                     f"'{record['trigger_text']}'{automatic}: {record['content']}")
         if record["kind"] == "lembrete" and record["due_at"]:
             recurrence = f"; recorrência {record['recurrence']}" if record.get("recurrence") else ""
@@ -796,7 +796,7 @@ class MemoryStore:
                 count = self.forget(arguments.get("tipo"), arguments.get("titulo"))
                 if not count:
                     return {"ok": False, "erro": "Não encontrei essa memória ativa."}
-                return {"ok": True, "summary": "Memória esquecida conforme pedido de Lucas."}
+                return {"ok": True, "summary": "Memória esquecida conforme pedido do usuário."}
             elif name == "registrar_conhecimento_sql":
                 saved = self.upsert(arguments.get("tipo"), arguments.get("nome"),
                                     arguments.get("descricao"), source=source)

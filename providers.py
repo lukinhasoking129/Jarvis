@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 
+import appearance
 from core import MODEL, UserError, normalize_api_key, post_json
 
 PROVIDERS = {
@@ -74,7 +75,7 @@ class Connection:
             from google.auth.transport.requests import Request
             from google.oauth2 import service_account
         except ImportError:
-            raise UserError("Dependências do Vertex ausentes. Feche o Jarvis, execute "
+            raise UserError(f"Dependências do Vertex ausentes. Feche {appearance.assistant_name()}, execute "
                             "1_INSTALAR.bat novamente e reabra o programa.") from None
         transport = Request()
         def bounded_request(*args, **kwargs):

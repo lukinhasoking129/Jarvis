@@ -3,6 +3,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 from desktop_theme import AMBER, BG, FG, MUTED, CYAN, install_theme
+import appearance
 
 
 def dismiss(app):
@@ -26,7 +27,7 @@ def show_session_controls(app):
         return existing
     window = tk.Toplevel(app.root)
     app._surface_session_controls = window
-    window.title('Jarvis · conversa em andamento')
+    window.title(f'{appearance.assistant_name(app)} · conversa em andamento')
     window.configure(bg=BG)
     window.geometry('460x180')
     tk.Label(window, text='Conversa em andamento', bg=BG, fg=CYAN,
@@ -54,14 +55,15 @@ def show_recovery(app):
         return existing
     window = tk.Toplevel(app.root)
     app._surface_recovery = window
-    window.title('Jarvis · abrir interface')
+    window.title(f'{appearance.assistant_name(app)} · abrir interface')
     window.configure(bg=BG)
     window.geometry('480x370')
     window.minsize(380, 350)
     install_theme(window)
     frame = tk.Frame(window, bg=BG, padx=24, pady=20)
     frame.pack(fill='both', expand=True)
-    tk.Label(frame, text='J /  JARVIS', bg=BG, fg=CYAN,
+    nome = appearance.assistant_name(app)
+    tk.Label(frame, text=f'{nome[:1].upper()} /  {nome.upper()}', bg=BG, fg=CYAN,
              font=('Segoe UI', 18, 'bold')).pack(anchor='w')
     tk.Label(frame, text='Sua conversa continua na interface web.', bg=BG, fg=FG,
              font=('Segoe UI', 11)).pack(anchor='w', pady=(16, 6))
@@ -75,7 +77,7 @@ def show_recovery(app):
     for label, mode in (('Central', 'central'), ('Painel', 'panel'), ('Compacto', 'compact')):
         ttk.Button(modes, text=label, command=lambda value=mode: app.configure_web_mode(value)).pack(side='left', expand=True, fill='x', padx=2)
     ttk.Button(frame, text='Configurações e modo de conversa…', command=app.open_desktop_controls).pack(fill='x')
-    ttk.Button(frame, text='Encerrar Jarvis', command=app.exit_app).pack(anchor='e', pady=(12, 0))
+    ttk.Button(frame, text=f'Encerrar {nome}', command=app.exit_app).pack(anchor='e', pady=(12, 0))
 
     def released(event):
         if event.widget is window and getattr(app, '_surface_recovery', None) is window:

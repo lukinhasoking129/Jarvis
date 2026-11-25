@@ -1,4 +1,4 @@
-"""Índice local de arquivos escolhidos por Lucas, com busca limitada e revisável."""
+"""Índice local de arquivos escolhidos pelo usuário, com busca limitada e revisável."""
 from __future__ import annotations
 
 import datetime as dt
@@ -26,7 +26,7 @@ BLOCKED_NAME_PARTS = (".env", "credential", "credentials", "secret", "private_ke
 
 KNOWLEDGE_DECLARATIONS = [{
     "name": "buscar_conhecimento_local",
-    "description": ("Pesquisa somente o conteúdo dos arquivos e pastas que Lucas autorizou no "
+    "description": ("Pesquisa somente o conteúdo dos arquivos e pastas que o usuário autorizou no "
                     "painel Conhecimento. Use para localizar documentação, arquivos SQL, definições "
                     "de projeto ou trechos relevantes. O resultado é somente leitura."),
     "parameters": {

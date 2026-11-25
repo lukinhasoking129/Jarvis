@@ -1,7 +1,6 @@
 """Palavra de ativação local e dependente da voz, sem transcrição ou nuvem."""
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import queue
@@ -16,50 +15,6 @@ WAKE_THRESHOLD = 0.78
 WAKE_CORROBORATION = 0.68
 WAKE_COOLDOWN_SECONDS = 2.0
 _FINGERPRINT_SIZE = 93 * 40
-
-# Cache de wake word: hash(texto_normalizado) -> (timestamp, profile_id)
-# Permite respostas instantâneas para saudações repetidas
-_WAKE_CACHE: dict[str, tuple[float, str]] = {}
-_WAKE_CACHE_TTL = 3600  # 1 hora
-_WAKE_CACHE_LOCK = threading.Lock()
-
-
-def _wake_cache_key(text: str, profile_id: str) -> str:
-    """Gera chave de cache normalizada para o texto."""
-    normalized = " ".join(text.lower().split())
-    if len(normalized) < 3:
-        return ""
-    return hashlib.sha256(f"{profile_id}:{normalized}".encode()).hexdigest()[:16]
-
-
-def _wake_cache_get(key: str) -> bool:
-    """Verifica se há cache válido para a chave."""
-    if not key:
-        return False
-    now = time.monotonic()
-    with _WAKE_CACHE_LOCK:
-        entry = _WAKE_CACHE.get(key)
-        if entry is None:
-            return False
-        cached_time, _ = entry
-        if now - cached_time > _WAKE_CACHE_TTL:
-            del _WAKE_CACHE[key]
-            return False
-        return True
-
-
-def _wake_cache_set(key: str, profile_id: str) -> None:
-    """Registra entrada no cache."""
-    if not key:
-        return
-    now = time.monotonic()
-    with _WAKE_CACHE_LOCK:
-        _WAKE_CACHE[key] = (now, profile_id)
-        # Limpa entradas antigas
-        expired = [k for k, (t, _) in _WAKE_CACHE.items() if now - t > _WAKE_CACHE_TTL]
-        for k in expired:
-            del _WAKE_CACHE[k]
-
 
 def _quality_samples(samples):
     """Reject invalid/mostly clipped/impulsive audio, not classify a speaker.
@@ -193,10 +148,15 @@ class WakeWordEngine:
         self.events = events
         self.stop_event = threading.Event()
         self.thread = None
-        self.training = False
+        self._training = False
         self._clock = clock
         self._cooldown_until = float("-inf")
         self._trigger_lock = threading.Lock()
+
+    @property
+    def training(self) -> bool:
+        """True enquanto a gravação da palavra de ativação roda."""
+        return self._training
 
     def _accept_trigger(self, score, now):
         """Atomic one-shot/cooldown across stop/restart without storing audio."""
@@ -210,6 +170,19 @@ class WakeWordEngine:
 
     def trained(self):
         return self.model_path.is_file()
+
+    def trained_name(self) -> str | None:
+        """Nome gravado na ativação; arquivo antigo sem a chave vale como "Jarvis"."""
+        import numpy as np
+        if not self.model_path.is_file():
+            return None
+        try:
+            with np.load(self.model_path, allow_pickle=False) as stored:
+                if "name" not in stored.files:
+                    return "Jarvis"
+                return str(stored["name"])
+        except Exception:
+            return None
 
     def _templates(self):
         import numpy as np
@@ -232,11 +205,11 @@ class WakeWordEngine:
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=.75)
 
-    def train(self, preference=None):
+    def train(self, preference=None, name='Jarvis'):
         if self.training:
             return False
         self.stop()
-        self.training = True
+        self._training = True
         self.stop_event = threading.Event()
         stop_event = self.stop_event
 
@@ -246,7 +219,7 @@ class WakeWordEngine:
                 import sounddevice as sd
                 device = resolve_device(sd, preference)
                 rate = input_rate(sd, device)
-                self.events.put(("wake_training", "Diga “Jarvis” três vezes, pausando entre elas…"))
+                self.events.put(("wake_training", f"Diga “{name}” três vezes, pausando entre elas…"))
                 recording = sd.rec(round(rate * 9), samplerate=rate, channels=1,
                                    dtype="float32", device=device)
                 sd.wait()
@@ -259,15 +232,15 @@ class WakeWordEngine:
                                        for segment in segments[:3]])
                 self.model_path.parent.mkdir(parents=True, exist_ok=True)
                 temporary = self.model_path.with_suffix(".tmp.npz")
-                np.savez_compressed(temporary, templates=templates)
+                np.savez_compressed(temporary, templates=templates, name=np.array(name))
                 temporary.replace(self.model_path)
-                self.events.put(("wake_trained", "Palavra local “Jarvis” configurada."))
+                self.events.put(("wake_trained", f"Palavra local “{name}” configurada."))
             except Exception as exc:
                 message = str(exc) if isinstance(exc, ValueError) else (
                     "Não consegui treinar a palavra de ativação. Confira o microfone.")
                 self.events.put(("wake_error", message))
             finally:
-                self.training = False
+                self._training = False
 
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()
@@ -277,6 +250,7 @@ class WakeWordEngine:
         templates = self._templates()
         if templates is None or self.training or (self.thread and self.thread.is_alive()):
             return False
+        label = self.trained_name() or "Jarvis"
         self.stop_event = threading.Event()
         stop_event = self.stop_event
 
@@ -301,7 +275,7 @@ class WakeWordEngine:
                 with sd.InputStream(device=device, samplerate=rate, channels=1,
                                     dtype="float32", blocksize=max(1, round(rate * .03)),
                                     callback=callback):
-                    self.events.put(("wake_state", "Aguardando “Jarvis” localmente."))
+                    self.events.put(("wake_state", f"Aguardando “{label}” localmente."))
                     while not stop_event.is_set():
                         try:
                             block = blocks.get(timeout=.2)
@@ -325,16 +299,7 @@ class WakeWordEngine:
                         except ValueError:
                             continue
                         score = _match_score(candidate, templates)
-                        
-                        # Verifica cache para resposta instantânea
-                        cache_key = _wake_cache_key("jarvis", profile_id)
-                        if _wake_cache_get(cache_key):
-                            self.events.put(("wake_detected", 1.0))  # Score máximo para cache hit
-                            _wake_cache_set(cache_key, profile_id)  # Renova TTL
-                            return
-                        
                         if not stop_event.is_set() and self._accept_trigger(score, now):
-                            _wake_cache_set(cache_key, profile_id)
                             stop_event.set()
                             self.events.put(("wake_detected", score))
                             return

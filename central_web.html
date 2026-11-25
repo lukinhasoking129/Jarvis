@@ -100,30 +100,30 @@
           <aside class="graph-legend" aria-label="Legenda dos vínculos"><div><span class="legend-direct"></span><strong>Ligação salva</strong><span class="legend-group"></span><span>Agrupamento literal</span></div><p id="relationLegendStatus">Sem ligações diretas. Selecione uma memória e use “Ligar” para conectar registros reais.</p></aside>
           <div class="camera-controls"><button id="recenter" class="icon-button" title="Recentralizar câmera" aria-label="Recentralizar câmera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><circle cx="12" cy="12" r="3"/></svg></button><span>Arraste para orbitar <b>·</b> Role para aproximar</span><button id="motionButton" class="text-button" aria-pressed="false" title="Reduzir movimento (preferência salva neste navegador)">Animação ativa</button></div>
         </div>
-        <div class="activity-strip"><div class="activity-led" id="activityLed"></div><div class="activity-copy"><strong id="activityTitle">Aguardando conexão</strong><span id="activityDescription">Sua interface local, no mesmo Jarvis.</span></div><div class="level-wrap"><span>ENTRADA</span><div class="level-track"><i id="inputMeter"></i></div></div><div class="level-wrap"><span>SAÍDA</span><div class="level-track output"><i id="outputMeter"></i></div></div><span class="mode-code" id="modeCode">IDLE</span></div>
+        <div class="activity-strip"><div class="activity-led" id="activityLed"></div><div class="activity-copy"><strong id="activityTitle">Aguardando conexão</strong><span id="activityDescription">Sua interface local, na mesma sessão.</span></div><div class="level-wrap"><span>ENTRADA</span><div class="level-track"><i id="inputMeter"></i></div></div><div class="level-wrap"><span>SAÍDA</span><div class="level-track output"><i id="outputMeter"></i></div></div><span class="mode-code" id="modeCode">IDLE</span></div>
 
       </section>
       <aside class="conversation" aria-label="Conversa com Jarvis">
-        <header class="conversation-heading"><div class="chat-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v11H9l-4 4V5Z"/><path d="M9 9h6m-6 3h4"/></svg></div><div><h2>Conversa</h2><span>O mesmo Jarvis. Um novo espaço.</span></div><span class="chat-live" title="Mensagens sincronizadas"></span></header>
+        <header class="conversation-heading"><div class="chat-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v11H9l-4 4V5Z"/><path d="M9 9h6m-6 3h4"/></svg></div><div><h2>Conversa</h2><span>A mesma sessão. Um novo espaço.</span></div><span class="chat-live" title="Mensagens sincronizadas"></span></header>
         <div class="conversation-rule"><span>CONTINUIDADE EM TEMPO REAL</span></div>
         <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Histórico da conversa"><div class="chat-empty"><svg class="chat-empty-monogram identity-orb" viewBox="0 0 64 64" role="img" aria-label="Jarvis · núcleo orbital"><circle cx="32" cy="32" r="17"/><ellipse cx="32" cy="32" rx="27" ry="10" transform="rotate(-32 32 32)"/><path d="M32 5v7m0 40v7M5 32h7m40 0h7M23 32h18m-9-9v18"/><circle class="orb-center" cx="32" cy="32" r="3"/></svg><h3>Vamos dar forma<br>à próxima ideia.</h3><p>Escreva ou use sua voz.<br>O contexto permanece com você.</p><div>CONVERSA LOCAL · SEM OUTRO MODELO</div></div></div>
         <div class="compose-area"><div id="commandNotice" class="command-notice" role="status"></div><form id="sendForm"><label class="sr-only" for="composer">Mensagem para Jarvis</label><textarea id="composer" rows="3" maxlength="6000" placeholder="O que vamos fazer agora?"></textarea><div class="composer-bottom"><span><kbd>Enter</kbd> enviar <b>·</b> <kbd>Shift ↵</kbd> nova linha</span><button id="sendButton" type="submit" class="send-button" aria-label="Enviar mensagem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 14-7-5 14-3-6-6-1Z"/><path d="m11 13 8-8"/></svg></button></div></form><div class="voice-actions"><button id="listenButton" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 10v2a6 6 0 0 0 12 0v-2m-6 8v3m-3 0h6"/></svg><span>Usar voz</span></button><button id="stopButton" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg>Interromper</button></div></div>
         <footer class="conversation-footer"><button id="reviewButton" type="button">Revisar aprendizados <span>↗</span></button><span>Você mantém o controle.</span><button id="selectedContext" type="button" hidden title="Ver o contexto selecionado na Central">Contexto selecionado <span>↗</span></button></footer>
       </aside>
     </main>
-    <footer class="statusbar"><span><i></i> AMBIENTE LOCAL <b>/</b> <span id="layoutLabel">CENTRAL</span></span><span id="statusText">Aguardando o estado do Jarvis</span><span id="sceneStats">0 REGISTROS <b>·</b> 0 ASSOCIAÇÕES</span></footer>
+    <footer class="statusbar"><span><i></i> AMBIENTE LOCAL <b>/</b> <span id="layoutLabel">CENTRAL</span></span><span id="statusText">Aguardando o estado do assistente</span><span id="sceneStats">0 REGISTROS <b>·</b> 0 ASSOCIAÇÕES</span></footer>
   </div>
   <section id="compactMenu" class="compact-menu" role="dialog" aria-label="Menu Jarvis" hidden>
     <header><strong>JARVIS</strong><button id="closeCompactMenu" type="button" aria-label="Fechar menu Jarvis">×</button></header>
     <nav aria-label="Modo da janela"><button id="centralMenu" type="button" aria-pressed="false">Central <span>↗</span></button><button id="panelMenu" type="button" aria-pressed="false">Painel <span>↗</span></button><button id="compactMenuMode" type="button" aria-pressed="true">Compacto <span>●</span></button></nav>
     <div class="compact-menu-actions"><button id="settingsMenu" type="button">Configurações <span>↗</span></button><button id="listenMenu" type="button">Usar voz</button><button id="stopMenu" type="button">Interromper</button><button id="motionMenu" type="button" aria-pressed="false">Reduzir movimento</button><button id="hideMenu" type="button" hidden>Ocultar Jarvis</button></div>
-    <p id="compactMenuStatus" role="status">Mesma sessão · mesmo Jarvis</p>
+    <p id="compactMenuStatus" role="status">Mesma sessão · conversa compartilhada</p>
   </section>
   <section id="hubMenu" class="hub-menu" role="dialog" aria-modal="true" aria-labelledby="hubTitle" hidden>
     <div class="hub-backdrop" id="hubBackdrop"></div>
     <div class="hub-card">
       <header><div><span class="eyebrow">NÚCLEO ORBITAL</span><h2 id="hubTitle">Capacidades</h2></div><button id="hubClose" class="icon-button" type="button" aria-label="Fechar menu de capacidades">×</button></header>
-      <p class="hub-intro">Tudo o que amplia o Jarvis em um só lugar. Ativações e aprovações continuam com você, no aplicativo.</p>
+      <p class="hub-intro">Tudo o que amplia o assistente em um só lugar. Ativações e aprovações continuam com você, no aplicativo.</p>
       <div class="hub-grid">
         <article class="hub-tile hub-tile-wide"><h3>Skills</h3><strong id="hubSkillsStatus">—</strong>
           <section class="hub-skill-group"><h4>Seguras · texto <small>propostas pela IA, sem código</small></h4><p id="hubEvolutionDetail"></p><ul id="hubEvolutionList" class="hub-skill-list"></ul>
@@ -165,7 +165,17 @@
       <header><h2 id="appearanceTitle">PERSONALIZAR</h2><button type="button" id="appearanceClose" class="icon-button" aria-label="Fechar sem salvar">×</button></header>
       <label for="appearanceName">NOME</label>
       <input type="text" id="appearanceName" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Jarvis">
-      <p class="appearance-hint">Usado na interface, na ativação por voz e na apresentação do assistente. De 2 a 24 caracteres.</p>
+      <p class="appearance-hint">Como o assistente se apresenta e como o programa se chama. Para chamar por voz, grave o nome.</p>
+      <label for="appearanceUserName">SEU NOME</label>
+      <input type="text" id="appearanceUserName" maxlength="24" autocomplete="off" spellcheck="false">
+      <p class="appearance-hint">Como o assistente chama você. Pode deixar vazio.</p>
+      <label>ATIVAÇÃO POR VOZ</label>
+      <div id="appearanceWake" class="appearance-wake">
+        <p id="appearanceWakeText" class="appearance-wake-text" role="status"></p>
+        <p id="appearanceWakeHint" class="appearance-hint" hidden>Nomes curtos, de uma palavra, funcionam melhor na ativação por voz.</p>
+        <button type="button" id="appearanceWakeTrain">Gravar “Jarvis” e ativar escuta</button>
+        <p id="appearanceWakeLast" class="appearance-hint" hidden></p>
+      </div>
       <label>LOGO</label>
       <div class="appearance-logo">
         <span class="appearance-logo-preview"><svg class="identity-orb" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="17"/><ellipse cx="32" cy="32" rx="27" ry="10" transform="rotate(-32 32 32)"/><path d="M32 5v7m0 40v7M5 32h7m40 0h7M23 32h18m-9-9v18"/><circle class="orb-center" cx="32" cy="32" r="3"/></svg></span>

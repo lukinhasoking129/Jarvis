@@ -15,12 +15,15 @@ const MODES = {
   typing:{color:'#68e0f0',title:'Acompanhando sua ideia',description:'Sua digitação dá ritmo ao identificador.',code:'INPUT'},
   listening:{color:'#57dfbd',title:'Ouvindo você',description:'O movimento acompanha o nível real de entrada.',code:'VOICE IN'},
   speaking:{color:'#dfb181',title:'Jarvis está falando',description:'A forma responde ao nível real de saída.',code:'VOICE OUT'},
-  thinking:{color:'#b29be9',title:'Organizando o próximo passo',description:'O mesmo Jarvis está processando sua solicitação.',code:'THINKING'}
+  thinking:{color:'#b29be9',title:'Organizando o próximo passo',description:'Processando sua solicitação.',code:'THINKING'}
 };
 // Aparência (nome e cores): o servidor é a fonte da verdade; o snapshot traz appearance + appearance_sequence.
-const APPEARANCE_DEFAULT=Object.freeze({name:'Jarvis',accent:'#66dce9',core:'#6ca9ff',typing:'#68e0f0',listening:'#57dfbd',speaking:'#dfb181',thinking:'#b29be9',background:'#080d16',logo_tint:''});
+const APPEARANCE_DEFAULT=Object.freeze({name:'Jarvis',user_name:'',accent:'#66dce9',core:'#6ca9ff',typing:'#68e0f0',listening:'#57dfbd',speaking:'#dfb181',thinking:'#b29be9',background:'#080d16',logo_tint:''});
 const APPEARANCE_COLOR_KEYS=Object.freeze(['accent','core','typing','listening','speaking','thinking','background']);
 let appearance={...APPEARANCE_DEFAULT},appearanceSequence=null;
+// Nome salvo no servidor (a prévia do diálogo muda `appearance`, não isto) e o último bloco wake do snapshot.
+let savedAppearanceName=APPEARANCE_DEFAULT.name;
+let lastWake={trained_name:null,training:false,enabled:false,last_message:''};
 const nameCase=token=>token===token.toUpperCase()?appearance.name.toLocaleUpperCase('pt-BR'):appearance.name;
 const nm=text=>String(text).replace(/jarvis/gi,nameCase);
 let state = {revision:null,nodes:[],groups:[],edges:[],messages:[],activity:{mode:'idle',input_level:0,output_level:0}};
@@ -174,14 +177,14 @@ function setConnection(value, error='') {
   if(changed){detailSignature='';renderDetails();}
 }
 async function command(type, payload={}) {
-  if(!token) { notice('Abra a Central pelo Jarvis para autenticar esta sessão.'); return false; }
+  if(!token) { notice('Abra a Central pelo aplicativo para autenticar esta sessão.'); return false; }
   try {
     const body=JSON.stringify({type,...payload});
     if((type==='send' || type==='draft') && (plain(payload.text).length>6000 || new TextEncoder().encode(body).length>8192)) {
       notice('Texto muito longo: limite de 6.000 caracteres e 8 KB por comando. Reduza a mensagem antes de enviar.');return false;
     }
     const response=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','X-Jarvis-Token':token},body,cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(10000)});
-    if(!response.ok) throw new Error(response.status===401 || response.status===403 ? 'Sessão não autorizada. Reabra a Central pelo Jarvis.' : `Comando não aceito (${response.status}).`);
+    if(!response.ok) throw new Error(response.status===401 || response.status===403 ? 'Sessão não autorizada. Reabra a Central pelo aplicativo.' : `Comando não aceito (${response.status}).`);
     if(type!=='presence')notice(''); return true;
   } catch(error) { if(type!=='presence'){lastError=error.message;notice(error.message);} return false; }
 }
@@ -191,7 +194,7 @@ async function submitRelation(type,payload) {
   ui.relationNotice.textContent='Enviando comando de ligação…';
   const accepted=await command(type,payload);
   if(!accepted){pendingRelation=null;ui.relationNotice.textContent='Comando não recebido. Tente novamente.';}
-  else if(pendingRelation)ui.relationNotice.textContent='Comando recebido. Aguardando confirmação do Jarvis…';
+  else if(pendingRelation)ui.relationNotice.textContent='Comando recebido. Aguardando confirmação…';
   detailSignature='';renderDetails();
 }
 async function unlinkRelation(relationId) {
@@ -221,10 +224,10 @@ async function submitGroup(type,payload,extra={}) {
   const accepted=await command(type,payload);
   if(!accepted){pendingGroup=null;setGroupNotice('Comando não recebido. Tente novamente.');}
   else if(pendingGroup) {
-    setGroupNotice('Aguardando confirmação do Jarvis…');
+    setGroupNotice('Aguardando confirmação…');
     groupPendingTimer=setTimeout(()=>{
       if(!pendingGroup)return;
-      pendingGroup=null;setGroupNotice('O Jarvis não confirmou a alteração. Tente novamente.');
+      pendingGroup=null;setGroupNotice('Alteração não confirmada. Tente novamente.');
       updateGroupControls();detailSignature='';renderDetails();
     },8000);
   }
@@ -494,7 +497,7 @@ function applyState(snapshot) {
     relationReceiptSequence=receipt.sequence;
     if(pendingRelation && receipt.sequence>pendingRelation.sequence) {
       pendingRelation=null;detailSignature='';
-      ui.relationNotice.textContent=plain(receipt.message) || (receipt.ok?'Ligação atualizada no Jarvis.':'Ligação não alterada.');
+      ui.relationNotice.textContent=plain(receipt.message) || (receipt.ok?'Ligação atualizada.':'Ligação não alterada.');
       renderDetails();
     }
   }
@@ -513,8 +516,9 @@ function applyState(snapshot) {
     layoutSequence=snapshot.layout_sequence;setLayout(snapshot.layout);
   }
   if(snapshot.appearance && typeof snapshot.appearance==='object' && Number.isSafeInteger(snapshot.appearance_sequence) && snapshot.appearance_sequence!==appearanceSequence) {
-    appearanceSequence=snapshot.appearance_sequence;applyAppearance(snapshot.appearance);
+    appearanceSequence=snapshot.appearance_sequence;applyAppearance(snapshot.appearance);savedAppearanceName=sanitizeAppearance(snapshot.appearance).name;
   }
+  if(snapshot.wake && typeof snapshot.wake==='object') {lastWake=wakeState(snapshot.wake);renderWake();}
   if(snapshot.appearance && typeof snapshot.appearance==='object')void syncLogo(snapshot.appearance.logo);
   const incomingFocus=Number(snapshot.focus_sequence);
   if(Number.isFinite(incomingFocus)) {
@@ -557,14 +561,14 @@ async function poll() {
   // Native tray/shortcut activation arrives in focus_sequence even while the
   // same window is minimized or hidden; browsers can suspend ordinary polling.
   if(document.hidden && !nativeHost) { pollTimer=setTimeout(poll,1000); return; }
-  if(!token) { setConnection(false,'Sessão não autenticada · abra esta Central pelo Jarvis.'); updateActivity(); pollTimer=setTimeout(poll,1000); return; }
+  if(!token) { setConnection(false,'Sessão não autenticada · abra esta Central pelo aplicativo.'); updateActivity(); pollTimer=setTimeout(poll,1000); return; }
   requestController=new AbortController();
   const timeout=setTimeout(()=>requestController?.abort(),4500);
   try {
     const response=await fetch('/api/state',{headers:{'X-Jarvis-Token':token},cache:'no-store',credentials:'same-origin',signal:requestController.signal});
-    if(!response.ok)throw new Error(response.status===401 || response.status===403 ? 'Sessão não autorizada · reabra pelo Jarvis.' : `Conexão indisponível (${response.status}).`);
+    if(!response.ok)throw new Error(response.status===401 || response.status===403 ? 'Sessão não autorizada · reabra pelo aplicativo.' : `Conexão indisponível (${response.status}).`);
     applyState(await response.json());
-  } catch(error) { if(!destroyed)setConnection(false,error.name==='AbortError'?'O Jarvis não respondeu. Reconectando…':error.message); }
+  } catch(error) { if(!destroyed)setConnection(false,error.name==='AbortError'?nm('Jarvis não respondeu. Reconectando…'):error.message); }
   finally { clearTimeout(timeout); requestController=null; if(!destroyed)pollTimer=setTimeout(poll,document.hidden?1000:250); }
 }
 function updateGroupFilter() {
@@ -1007,7 +1011,7 @@ function renderMessages() {
   if(!messages.length){ui.messages.replaceChildren(emptyChatTemplate.cloneNode(true));return;}
   const nearBottom=ui.messages.scrollHeight-ui.messages.scrollTop-ui.messages.clientHeight<75;
   const fragment=document.createDocumentFragment();
-  if(state.messages_truncated)fragment.append(el('div','history-notice',nm('Exibindo as mensagens mais recentes. O histórico anterior permanece no Jarvis.')));
+  if(state.messages_truncated)fragment.append(el('div','history-notice',nm('Exibindo as mensagens mais recentes. O histórico anterior continua salvo.')));
   for(const message of messages) {
     const role=plain(message.role).toLocaleLowerCase('pt-BR'),user=isUserRole(role);
     const item=el('article',`chat-message ${user?'user':'assistant'}`);
@@ -1025,7 +1029,7 @@ function updateActivity() {
   document.documentElement.style.setProperty('--mode',config.color);
   ui.activityTitle.textContent=connected?nm(config.title):'Aguardando conexão';
   const outputUnavailable=mode==='speaking' && state.activity.output_meter_available===false;
-  ui.activityDescription.textContent=connected?(outputUnavailable?'Saída de voz ativa · sem medidor disponível.':nm(config.description)):nm('Sua interface local, no mesmo Jarvis.');
+  ui.activityDescription.textContent=connected?(outputUnavailable?'Saída de voz ativa · sem medidor disponível.':nm(config.description)):nm('Sua interface local, na mesma sessão.');
   ui.outputMeter.parentElement.title=state.activity.output_meter_available===false?'Sem medidor real de saída neste formato de áudio':'Nível real de saída';
   ui.modeCode.textContent=config.code;
   ui.inputMeter.style.width=`${state.activity.input_level*100}%`;ui.outputMeter.style.width=`${state.activity.output_level*100}%`;
@@ -1047,7 +1051,7 @@ ui.sendForm.addEventListener('submit',async event=>{
   const previousCount=state.messages.filter(m=>isUserRole(m.role) && plain(m.text).trim()===text).length;
   const receiptSequence=Number(state.send_result?.sequence || 0);
   const accepted=await command('send',{text});
-  if(accepted){queuedSubmission={text,previousCount,receiptSequence};notice(nm('Comando recebido. Aguardando confirmação no histórico do Jarvis…'));}
+  if(accepted){queuedSubmission={text,previousCount,receiptSequence};notice(nm('Comando recebido. Aguardando confirmação no histórico…'));}
   pendingSend=false;updateActivity();
 });
 ui.search.addEventListener('input',()=>{query=ui.search.value.trim().toLocaleLowerCase('pt-BR');renderTree();applyGraphVisibility();});
@@ -1066,8 +1070,9 @@ function sanitizeAppearance(value) {
   const source=value && typeof value==='object'?value:{};
   let name=typeof source.name==='string'?source.name.replace(/[^\p{L}\p{N}_ .'-]/gu,'').replace(/\s+/g,' ').trim().slice(0,24).trim():'';
   if(name.length<2)name=APPEARANCE_DEFAULT.name;
+  const userName=typeof source.user_name==='string'?source.user_name.replace(/[^\p{L}\p{N}_ .'-]/gu,'').replace(/\s+/g,' ').trim().slice(0,24).trim():'';
   const color=(raw,fallback)=>typeof raw==='string' && HEX.test(raw.trim().toLowerCase())?raw.trim().toLowerCase():fallback;
-  const result={name};
+  const result={name,user_name:userName};
   for(const key of APPEARANCE_COLOR_KEYS)result[key]=color(source[key],APPEARANCE_DEFAULT[key]);
   result.logo_tint=color(source.logo_tint,'');   // '' = logo original, sem coloração
   return result;
@@ -1201,11 +1206,36 @@ $('appearanceLogoClear').addEventListener('click',stageLogoClear);
 $('appearanceLogoFile').addEventListener('change',event=>{const file=event.target.files[0];event.target.value='';void stageLogoFile(file);});
 const appearanceUi={dialog:$('appearanceDialog'),form:$('appearanceForm'),name:$('appearanceName'),status:$('appearanceStatus'),presets:$('appearancePresets'),
   colors:Object.fromEntries(APPEARANCE_COLOR_KEYS.map(key=>[key,$('appearance'+key[0].toUpperCase()+key.slice(1))])),
-  tintOn:$('appearanceLogoTintOn'),tint:$('appearanceLogoTint')};
+  tintOn:$('appearanceLogoTintOn'),tint:$('appearanceLogoTint'),userName:$('appearanceUserName'),
+  wakeBox:$('appearanceWake'),wakeText:$('appearanceWakeText'),wakeHint:$('appearanceWakeHint'),
+  wakeTrain:$('appearanceWakeTrain'),wakeLast:$('appearanceWakeLast')};
 let appearanceOpener=null,appearanceCommitted=null;
-const draftAppearance=()=>sanitizeAppearance({name:appearanceUi.name.value,
+const draftAppearance=()=>sanitizeAppearance({name:appearanceUi.name.value,user_name:appearanceUi.userName.value,
   ...Object.fromEntries(APPEARANCE_COLOR_KEYS.map(key=>[key,appearanceUi.colors[key].value])),
   logo_tint:appearanceUi.tintOn.checked?appearanceUi.tint.value:''});
+// Bloco "Ativação por voz": compara o nome salvo com o último wake do snapshot (fonte da verdade).
+const wakeState=value=>({trained_name:typeof value.trained_name==='string'?value.trained_name:null,
+  training:value.training===true,enabled:value.enabled===true,last_message:typeof value.last_message==='string'?value.last_message:''});
+// Sem gravação, só chama atenção se a escuta estiver ligada; com gravação, chama atenção se o nome mudou.
+const wakeNeedsAttention=(name,wake)=>wake.trained_name===null?wake.enabled:wake.trained_name!==name;
+function setText(element,text) {
+  if(element.textContent!==text)element.textContent=text;
+}
+function renderWake() {
+  const wake=lastWake,name=savedAppearanceName,trained=wake.trained_name;
+  let text,alert=false;
+  if(trained===null && !wake.enabled) text='Ativação por voz desligada.';
+  else if(trained===null) {text='A ativação por voz ainda não tem nome gravado.';alert=true;}
+  else if(trained!==name) {text=`A ativação por voz ainda responde a “${trained}”.`;alert=true;}
+  else text=`A ativação por voz responde a “${name}”.`;
+  appearanceUi.wakeBox.classList.toggle('appearance-wake-alert',alert && wakeNeedsAttention(name,wake));
+  setText(appearanceUi.wakeText,text);
+  appearanceUi.wakeHint.hidden=!(/\s/.test(name) || name.length>12);
+  appearanceUi.wakeTrain.disabled=wake.training;
+  setText(appearanceUi.wakeTrain,wake.training?'Gravando… diga o nome 3 vezes':`Gravar “${name}” e ativar escuta`);
+  appearanceUi.wakeLast.hidden=!wake.last_message;
+  setText(appearanceUi.wakeLast,wake.last_message);
+}
 function previewAppearance() {
   appearanceUi.tint.disabled=!appearanceUi.tintOn.checked;
   const draft=draftAppearance();
@@ -1215,10 +1245,10 @@ function previewAppearance() {
 }
 function openAppearance() {
   appearanceOpener=document.activeElement;appearanceCommitted={...appearance};logoDraft=null;
-  appearanceUi.name.value=appearance.name;
+  appearanceUi.name.value=appearance.name;appearanceUi.userName.value=appearance.user_name || '';
   for(const key of APPEARANCE_COLOR_KEYS)appearanceUi.colors[key].value=appearance[key];
   appearanceUi.tintOn.checked=Boolean(appearance.logo_tint);appearanceUi.tint.value=appearance.logo_tint || appearance.accent;
-  appearanceUi.status.textContent='';appearanceUi.dialog.hidden=false;previewAppearance();
+  appearanceUi.status.textContent='';appearanceUi.dialog.hidden=false;previewAppearance();renderWake();
   appearanceUi.name.focus({preventScroll:true});appearanceUi.name.select();
 }
 function closeAppearance(save) {
@@ -1236,7 +1266,8 @@ for(const preset of APPEARANCE_PRESETS) {
   button.addEventListener('click',()=>{appearanceUi.colors.accent.value=preset.accent;appearanceUi.colors.core.value=preset.core;previewAppearance();});
   appearanceUi.presets.append(button);
 }
-for(const field of [appearanceUi.name,appearanceUi.tintOn,appearanceUi.tint,...Object.values(appearanceUi.colors)])field.addEventListener('input',previewAppearance);
+for(const field of [appearanceUi.name,appearanceUi.userName,appearanceUi.tintOn,appearanceUi.tint,...Object.values(appearanceUi.colors)])field.addEventListener('input',previewAppearance);
+appearanceUi.wakeTrain.addEventListener('click',()=>{void command('wake_train');});
 $('appearanceTop').addEventListener('click',openAppearance);
 $('appearanceClose').addEventListener('click',()=>closeAppearance(false));
 $('appearanceBackdrop').addEventListener('click',()=>closeAppearance(false));
@@ -1246,10 +1277,17 @@ appearanceUi.form.addEventListener('submit',async event=>{
   const draft=draftAppearance();
   const accepted=await command('appearance',draft);
   if(!accepted){appearanceUi.status.textContent='Não foi possível salvar. Tente novamente.';return;}
+  // Salvo: a prévia já é o estado salvo, então × e Esc não podem reverter nada daqui em diante.
+  savedAppearanceName=draft.name;appearanceCommitted=null;
   if(logoDraft) {
     const sent=logoDraft.clear?await command('logo_reset'):await uploadLogo(logoDraft.blob);
-    if(!sent){appearanceUi.status.textContent='Nome e cores foram salvos, mas o logo não foi enviado. Tente novamente.';return;}
+    if(!sent){appearanceUi.status.textContent='Nome e cores foram salvos, mas o logo não foi enviado. Tente novamente.';renderWake();return;}
     logoCommitted=logoDraft.clear?null:logoDraft.url;logoDraft=null;
+  }
+  if(wakeNeedsAttention(draft.name,lastWake)) {
+    // Nome salvo diferente do que a ativação por voz responde: o diálogo fica aberto com o aviso.
+    appearanceUi.status.textContent='';renderWake();appearanceUi.wakeTrain.focus({preventScroll:true});
+    return;
   }
   closeAppearance(true);   // já está visível; o próximo snapshot confirma
 });
@@ -1317,7 +1355,7 @@ $('closeCompactMenu').addEventListener('click',()=>setCompactMenu(false,{focus:t
 // Somente exibe estado e envia cliques autenticados; revisão, ativação e aprovação ficam no Tk.
 const HUB_ACTIONS=new Set(['open_skills','open_evolution','open_study','open_specialists','study_start','study_stop','skill_new','skill_scan','skill_enable']);
 let hubSkillsSignature='';
-const HUB_SKILL_STATES={enabled:'ativa',stale:'mudou no disco · reinicie o Jarvis para reativar',new:'ainda não ativada'};
+const HUB_SKILL_STATES={enabled:'ativa',stale:'mudou no disco · reinicie o programa para reativar',new:'ainda não ativada'};
 const HUB_SKILL_HOWTO='Como criar: “Nova skill” cria um exemplo e abre a pasta. Edite o arquivo .py (nome, descrição e a função handler), salve, clique em “Verificar arquivos” e depois em “Ativar”.';
 function renderHubEvolution(evolution) {
   let detail='Receitas de texto (substituir, maiúsculas, prefixo…). A IA propõe, você aprova; nada roda como código.';

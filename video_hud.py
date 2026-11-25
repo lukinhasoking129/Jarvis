@@ -28,6 +28,7 @@ import stat
 import subprocess
 import sys
 import threading
+import appearance
 from urllib.parse import parse_qs, urlsplit
 
 VIDEO_EXTENSIONS = frozenset({'.mp4', '.webm', '.ogg', '.ogv', '.mov', '.m4v'})
@@ -168,7 +169,7 @@ def _page(source: VideoSource, media_url: str, nonce: str) -> tuple[bytes, str]:
            "connect-src 'none'; frame-ancestors 'none'; style-src 'nonce-" + nonce + "'; " + policy)
     text = ('<!doctype html><html lang="pt-BR"><meta charset="utf-8">'
             '<meta name="referrer" content="strict-origin-when-cross-origin">'
-            '<title>Jarvis · Vídeo</title><style nonce="' + nonce + '">'
+            '<title>' + html.escape(appearance.assistant_name()) + ' · Vídeo</title><style nonce="' + nonce + '">'
             'body{margin:0;background:#08111b;color:#dce8f2;font:14px sans-serif}'
             'main{height:calc(100vh - 58px)}video,iframe{width:100%;height:100%;border:0}'
             'p{margin:12px}a{color:#70d4db}</style><main>' + player + '</main>'
@@ -315,9 +316,9 @@ def open_video(owner, source, approved=False) -> VideoHUDResult:
                        if selected.kind == 'local' else
                        'Permitir reprodução direta pela internet no WebView2? O provedor receberá '
                        'seu IP e poderá carregar mídia remota. A navegação nativa não é uma sandbox '
-                       'de rede: redirecionamentos/DNS do provedor não são inspecionados pelo Jarvis.')
+                       f'de rede: redirecionamentos/DNS do provedor não são inspecionados por {appearance.assistant_name()}.')
         if not messagebox.askyesno('Reproduzir vídeo · consentimento humano',
-                                  description + '\n\n' + str(source) + '\n\nInício sem som; sem download pelo Jarvis.',
+                                  description + '\n\n' + str(source) + '\n\nInício sem som; sem download por ' + appearance.assistant_name() + '.',
                                   parent=parent):
             return VideoHUDResult('declined', 'Reprodução cancelada.', available)
     # A modal confirmation runs Tk's nested event loop. Another human callback
@@ -327,7 +328,7 @@ def open_video(owner, source, approved=False) -> VideoHUDResult:
         messagebox.showinfo('HUD de vídeo', message, parent=parent)
         return VideoHUDResult('already_open', message, available)
     dialog = Toplevel(parent)
-    dialog.title('Jarvis · HUD de vídeo')
+    dialog.title(f'{appearance.assistant_name()} · HUD de vídeo')
     dialog.geometry('560x220')
     dialog.transient(parent)
     label = ttk.Label(dialog, text='', wraplength=510, justify='left', padding=16)
@@ -401,7 +402,7 @@ def main(argv=None) -> int:
         webview.settings['ALLOW_DOWNLOADS'] = False
         webview.settings['ALLOW_FILE_URLS'] = False
         with _MediaServer(selected) as server:
-            webview.create_window('Jarvis · Vídeo (sem som inicial)', server.url,
+            webview.create_window(f'{appearance.assistant_name()} · Vídeo (sem som inicial)', server.url,
                                   width=960, height=600, min_size=(480, 320),
                                   text_select=False, js_api=None)
             webview.start(gui='edgechromium' if sys.platform == 'win32' else None,

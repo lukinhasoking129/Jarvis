@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
+import appearance
 from tkinter import messagebox, ttk
 
 
@@ -19,20 +20,26 @@ DEFAULT_CONFIG = {
     "api_key_env": "",
 }
 
-INSTRUCTIONS = (
+_INSTRUCTIONS_TEMPLATE = (
     "VoiceStudio deve estar instalado e em execução em um ambiente separado. "
     "No VoiceStudio, selecione explicitamente o motor OmniVoice como TTS ativo; "
     "escrever apenas o nome do modelo na API não seleciona esse motor. "
     "Use o ID de um perfil de voz autorizado e já salvo no VoiceStudio. "
-    "O Jarvis não envia arquivos nem faz upload ou clonagem de voz neste painel.\n\n"
+    "{nome} não envia arquivos nem faz upload ou clonagem de voz neste painel.\n\n"
     "OmniVoice em CPU pode ser lento, sobretudo no primeiro uso. Não há fallback "
     "automático para a nuvem. Piper continua sendo uma opção separada. "
     "Com OmniVoice selecionado, Econômico e Live usam esta saída externa. No Live, "
     "a resposta completa é transcrita antes da síntese; o áudio Gemini descartado pode ser cobrado.\n\n"
     "Abrir ou salvar este formulário não testa conexão, não baixa modelos e não "
-    "gera áudio. Salvar apenas solicita ao Jarvis validar e persistir a seleção "
+    "gera áudio. Salvar apenas solicita a {nome} validar e persistir a seleção "
     "para as próximas sessões compatíveis. Não inicia o servidor VoiceStudio."
 )
+INSTRUCTIONS = _INSTRUCTIONS_TEMPLATE.format(nome=appearance.DEFAULT["name"])
+
+
+def instructions(app=None) -> str:
+    """Texto do painel com o nome atual do assistente."""
+    return _INSTRUCTIONS_TEMPLATE.format(nome=appearance.assistant_name(app))
 
 
 class VoiceStudioDialog:
@@ -57,7 +64,7 @@ class VoiceStudioDialog:
         }
         ttk.Label(frame, text="SAÍDA DE VOZ · ESCOLHA EXPLÍCITA",
                   style="Jarvis.Title.TLabel").pack(anchor="w")
-        ttk.Label(frame, text=INSTRUCTIONS, wraplength=740, justify="left").pack(fill="x", pady=(8, 12))
+        ttk.Label(frame, text=instructions(self.app), wraplength=740, justify="left").pack(fill="x", pady=(8, 12))
         ttk.Radiobutton(frame, text="Piper · voz local atual", value="piper",
                         variable=self.backend).pack(anchor="w", pady=3)
         ttk.Radiobutton(frame, text="VoiceStudio · OmniVoice local HTTP (CPU pode ser lento)",
@@ -79,7 +86,7 @@ class VoiceStudioDialog:
                 ttk.Label(frame, text="Inteiro de 1 a 32; padrão 16. Em CPU, experimente 8: menos etapas "
                           "pode reduzir a qualidade. Não há garantia de velocidade.",
                           wraplength=740, justify="left").pack(fill="x", pady=(3, 0))
-        ttk.Label(frame, text="A chave, se necessária, deve ser definida fora do Jarvis na variável "
+        ttk.Label(frame, text=f"A chave, se necessária, deve ser definida fora de {appearance.assistant_name(self.app)}, na variável "
                   "de ambiente indicada. Este painel não lê nem exibe seu valor.",
                   wraplength=740, justify="left").pack(fill="x", pady=(8, 0))
         self.buttons = {}
@@ -127,7 +134,7 @@ class VoiceStudioDialog:
                 return
             if result is not True:
                 messagebox.showerror("Preferências de voz não salvas",
-                                     "O Jarvis não confirmou a gravação. A seleção permanece neste "
+                                     f"{appearance.assistant_name(self.app)} não confirmou a gravação. A seleção permanece neste "
                                      "formulário; confira os campos e tente novamente.", parent=self.dialog)
                 return
             self.dialog.destroy()

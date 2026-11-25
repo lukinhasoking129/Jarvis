@@ -7,6 +7,7 @@ from tkinter import ttk
 import unittest
 from unittest.mock import patch
 
+import appearance
 from desktop_theme import BG, PANEL, CYAN, install_theme
 from settings_ui import SECTIONS, SettingsWindow, open_settings, settings_page
 
@@ -257,7 +258,7 @@ class SettingsTests(unittest.TestCase):
         self.assertIn("Não há agentes Codex/Claude", labels)
         self.assertIn("acessar arquivos e rede", labels)
         with patch("app_panels._project_manifest", return_value=SimpleNamespace(entries=[], sha256="fixture")), patch("app_panels.messagebox.askyesno", return_value=False) as ask:
-            button = next(widget for widget in descendants(dialog) if isinstance(widget, ttk.Button) and widget.cget("text") == "Testes do Jarvis")
+            button = next(widget for widget in descendants(dialog) if isinstance(widget, ttk.Button) and widget.cget("text") == "Testes de " + appearance.assistant_name())
             button.invoke()
             ask.assert_called_once()
         self.app.jobs.submit.assert_not_called()

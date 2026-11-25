@@ -13,6 +13,7 @@ import datetime as dt
 import threading
 import time
 
+import appearance
 from app_advanced import _idle, runtime_llm_config
 from night_study import NightStudy, StudyConfig, StudyWebError
 
@@ -86,7 +87,7 @@ def apply_config(app, values):
     config = StudyConfig.from_mapping({**app.night_study.config.__dict__, **values})
     app.night_study.save_config(config)
     with app._night_lock:
-        app._night_status = ("Estudo noturno ativado; aguardando a janela com o Jarvis aberto."
+        app._night_status = (f"Estudo noturno ativado; aguardando a janela com {appearance.assistant_name(app)} aberto."
                              if config.enabled else "Estudo noturno desativado.")
     return True, "Configuração salva. Propostas continuam pendentes de revisão."
 
@@ -110,11 +111,11 @@ def start(app, *, manual=False, window=None):
     if type(manual) is not bool:
         return False, "Origem de início inválida."
     if app.closed:
-        return False, "O Jarvis está sendo fechado."
+        return False, f"{appearance.assistant_name(app)} está sendo fechado."
     if not app.night_study.config.enabled and not manual:
         return False, "Estudo noturno desativado."
     if _busy(app):
-        return False, "Aguardando o Jarvis ficar ocioso; nenhum estudo foi iniciado."
+        return False, f"Aguardando {appearance.assistant_name(app)} ficar ocioso; nenhum estudo foi iniciado."
     with app._night_lock:
         if app._night_thread is not None and app._night_thread.is_alive():
             return False, "Já existe uma sessão de estudo em andamento."
@@ -142,7 +143,7 @@ def start(app, *, manual=False, window=None):
         app._night_thread = threading.Thread(
             target=_worker, args=(app, config, remaining), daemon=True, name="jarvis-night-study")
         app._night_thread.start()
-    return True, "Estudo local iniciado; ele será interrompido quando você usar o Jarvis."
+    return True, f"Estudo local iniciado; ele será interrompido quando você usar {appearance.assistant_name(app)}."
 
 
 def _worker(app, provider_config, max_seconds=None):

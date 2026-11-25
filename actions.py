@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from operation_guard import OperationCancelled, checkpoint
 from memory import MemoryError as MemoryStorageError, local_calendar_date, validate_reminder
+import appearance
 from knowledge import KnowledgeError
 
 
@@ -92,7 +93,7 @@ ACTION_DECLARATIONS = [
         "name": "abrir_aplicativo",
         "description": ("Abre pelo nome um aplicativo instalado que tenha atalho no menu "
                         "Iniciar do Windows, incluindo navegadores como Opera GX. Use somente "
-                        "quando Lucas pedir explicitamente. Terminal e ferramentas de script "
+                        "quando o usuário pedir explicitamente. Terminal e ferramentas de script "
                         "continuam proibidos."),
         "parameters": {
             "type": "OBJECT",
@@ -102,7 +103,7 @@ ACTION_DECLARATIONS = [
     },
     {
         "name": "abrir_pasta",
-        "description": ("Abre uma pasta pessoal permitida. Use somente quando Lucas pedir "
+        "description": ("Abre uma pasta pessoal permitida. Use somente quando o usuário pedir "
                         "explicitamente na fala atual."),
         "parameters": {
             "type": "OBJECT",
@@ -128,7 +129,7 @@ ACTION_DECLARATIONS = [
     {
         "name": "abrir_arquivo_autorizado",
         "description": ("Abre no VS Code ou no aplicativo padrão um arquivo de código que já "
-                        "esteja indexado em uma pasta autorizada por Lucas. Use esta ação, e não "
+                        "esteja indexado em uma pasta autorizada pelo usuário. Use esta ação, e não "
                         "abrir_aplicativo, quando ele pedir um script específico. Não invente o "
                         "nome: peça o nome exato quando houver ambiguidade."),
         "parameters": {
@@ -154,7 +155,7 @@ ACTION_DECLARATIONS = [
     },
     {
         "name": "digitar_texto",
-        "description": ("Digita até 500 caracteres na janela que Lucas selecionar. Nunca use "
+        "description": ("Digita até 500 caracteres na janela que o usuário selecionar. Nunca use "
                         "para senhas, chaves, tokens, dados bancários ou texto copiado da tela. "
                         "A ferramenta somente digita o texto. Não pressione Enter depois, salvo "
                         "quando o pedido atual exigir claramente enviar, pesquisar ou navegar."),
@@ -167,7 +168,7 @@ ACTION_DECLARATIONS = [
     {
         "name": "usar_atalho",
         "description": ("Executa somente um atalho de teclado da lista permitida e somente "
-                        "após pedido explícito de Lucas. Nunca use automaticamente para completar "
+                        "após pedido explícito do usuário. Nunca use automaticamente para completar "
                         "ou repetir outra ferramenta."),
         "parameters": {
             "type": "OBJECT",
@@ -221,7 +222,7 @@ ACTION_DECLARATIONS = [
         "name": "pressionar_tecla",
         "description": ("Pressiona uma única tecla de navegação na janela focada. Use Enter "
                         "somente quando o pedido atual exigir claramente enviar, pesquisar ou "
-                        "navegar, ou quando Lucas pedir a tecla. Nunca use para completar uma "
+                        "navegar, ou quando o usuário pedir a tecla. Nunca use para completar uma "
                         "ação sem essa necessidade. Esc exige pedido explícito."),
         "parameters": {
             "type": "OBJECT",
@@ -231,7 +232,7 @@ ACTION_DECLARATIONS = [
     },
     {
         "name": "inspecionar_interface",
-        "description": ("Lê nomes e tipos dos controles acessíveis da janela que Lucas colocou "
+        "description": ("Lê nomes e tipos dos controles acessíveis da janela que o usuário colocou "
                         "em primeiro plano. É somente leitura. Use antes de acionar um botão, campo, "
                         "aba ou item pelo nome e nunca exponha campos de senha."),
         "parameters": {"type": "OBJECT", "properties": {
@@ -240,7 +241,7 @@ ACTION_DECLARATIONS = [
     {
         "name": "acionar_controle",
         "description": ("Aciona pelo nome um botão, aba, menu ou item acessível na janela escolhida "
-                        "por Lucas. Use somente após pedido explícito e após inspecionar a interface. "
+                        "pelo usuário. Use somente após pedido explícito e após inspecionar a interface. "
                         "Ações de login, exclusão, compra, pagamento ou autorização são bloqueadas."),
         "parameters": {"type": "OBJECT", "properties": {
             "nome": {"type": "STRING"},
@@ -261,7 +262,7 @@ ACTION_DECLARATIONS = [
     {
         "name": "criar_lembrete_local",
         "description": ("Cria ou atualiza um lembrete local com a mesma descrição, data/hora "
-                        "e recorrência opcional. O aviso aparece com o Jarvis aberto."),
+                        "e recorrência opcional. O aviso aparece com o assistente aberto."),
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -650,7 +651,7 @@ class LocalActions:
             if not isinstance(text, str) or not text or len(text) > 500:
                 raise ActionError("O texto precisa ter entre 1 e 500 caracteres.")
             if _has_probable_secret(text):
-                raise ActionError("O Jarvis não digita conteúdo que parece conter uma credencial.")
+                raise ActionError(f"{appearance.assistant_name()} não digita conteúdo que parece conter uma credencial.")
             return {"texto": text}
         if name == "usar_atalho":
             shortcut = arguments.get("nome")
@@ -707,7 +708,7 @@ class LocalActions:
             if not isinstance(text, str) or not text or len(text) > 500:
                 raise ActionError("O texto precisa ter entre 1 e 500 caracteres.")
             if _has_probable_secret(text):
-                raise ActionError("O Jarvis não digita conteúdo que parece conter uma credencial.")
+                raise ActionError(f"{appearance.assistant_name()} não digita conteúdo que parece conter uma credencial.")
             return {"campo": field, "texto": text}
 
         # ─── Agenda e Lembretes ───
@@ -1416,7 +1417,7 @@ class LocalActions:
             raise ActionError("O Windows aceitou apenas parte da digitação; confira a janela antes de tentar novamente.")
         raise ActionError(
             "O Windows bloqueou a digitação. Se a janela de destino estiver aberta como "
-            "administrador e o Jarvis não, feche-a e abra normalmente.")
+            f"administrador e {appearance.assistant_name()} não, feche-a e abra normalmente.")
 
     @staticmethod
     def _post_unicode_to_focused_control(text):
