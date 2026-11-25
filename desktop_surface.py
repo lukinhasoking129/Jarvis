@@ -2,7 +2,7 @@
 from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
-from desktop_theme import BG, FG, MUTED, CYAN, install_theme
+from desktop_theme import AMBER, BG, FG, MUTED, CYAN, install_theme
 
 
 def dismiss(app):
@@ -56,8 +56,8 @@ def show_recovery(app):
     app._surface_recovery = window
     window.title('Jarvis · abrir interface')
     window.configure(bg=BG)
-    window.geometry('480x320')
-    window.minsize(380, 300)
+    window.geometry('480x370')
+    window.minsize(380, 350)
     install_theme(window)
     frame = tk.Frame(window, bg=BG, padx=24, pady=20)
     frame.pack(fill='both', expand=True)
@@ -67,6 +67,9 @@ def show_recovery(app):
              font=('Segoe UI', 11)).pack(anchor='w', pady=(16, 6))
     tk.Label(frame, text='Escolha um modo para abrir ou retomar.\nEste é apenas o controle de recuperação, não outro chat.',
              bg=BG, fg=MUTED, justify='left', wraplength=410).pack(anchor='w')
+    # Ligado ao status: quando um modo não abre, o motivo aparece aqui em vez de só piscar.
+    tk.Label(frame, textvariable=app.status, bg=BG, fg=AMBER, justify='left',
+             wraplength=410).pack(anchor='w', pady=(10, 0))
     modes = ttk.Frame(frame)
     modes.pack(fill='x', pady=20)
     for label, mode in (('Central', 'central'), ('Painel', 'panel'), ('Compacto', 'compact')):
