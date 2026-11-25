@@ -290,7 +290,7 @@ O procedimento abaixo é histórico e não é o instalador reproduzível atual.
    **VERSAO.txt**.
 
 Projeto Vertex, credencial selecionada, consumo, memória e preferências continuam em
-`%LOCALAPPDATA%\JarvisLucas`. Não é necessário criar outro projeto, papel IAM ou
+`<projeto>\data` (a pasta `data` dentro da pasta do projeto). Não é necessário criar outro projeto, papel IAM ou
 conta de serviço.
 
 ## 2. O que foi integrado
@@ -444,7 +444,7 @@ trabalho remota ou interfaces que bloqueiam automação.
 Login, pagamento, compra, exclusão, terminal, execução de scripts, credenciais e campos de senha
 continuam bloqueados, mesmo sem confirmação. Cada fala aceita no máximo oito chamadas
 de ferramenta e uma chamada idêntica não é repetida. O log
-`%LOCALAPPDATA%\JarvisLucas\acoes.jsonl` não guarda o texto digitado.
+`<projeto>\data\acoes.jsonl` não guarda o texto digitado.
 
 ## 6. Rotinas e lembretes
 

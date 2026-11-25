@@ -34,7 +34,7 @@ from autonomous_mode import DEFAULT_AUTONOMOUS_CONFIG, LoopGuardian
 from session_policy import SessionPolicy, TurnContext
 
 
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisLucas"
+DATA_DIR = Path(os.environ["JARVIS_DATA_DIR"]) if os.environ.get("JARVIS_DATA_DIR") else PROJECT_ROOT / "data"
 PIPER_MODELS = PROJECT_ROOT / "piper_models"
 
 

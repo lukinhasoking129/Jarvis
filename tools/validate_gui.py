@@ -410,7 +410,7 @@ def run(timeout=180.0):
         stack.enter_context(patch.dict(os.environ, {
             "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
             "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HF_TOKEN": "offline-validation-no-token",
-            "LOCALAPPDATA": str(folder), "APPDATA": str(folder),
+            "LOCALAPPDATA": str(folder), "APPDATA": str(folder), "JARVIS_DATA_DIR": str(folder),
             "GOOGLE_CLOUD_PROJECT": "", "GOOGLE_APPLICATION_CREDENTIALS": "",
             "GEMINI_API_KEY": "", "VERTEX_API_KEY": "",
             # Ignore inherited proxy settings without ever reading their values.

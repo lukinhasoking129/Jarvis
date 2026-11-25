@@ -490,7 +490,7 @@ def main():
     import argparse
     
     parser = argparse.ArgumentParser(description="Consulta métricas autônomas")
-    parser.add_argument("--log-dir", type=Path, default=Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisLucas")
+    parser.add_argument("--log-dir", type=Path, default=Path(__file__).resolve().parent / "data")
     parser.add_argument("--date", help="Data específica (YYYY-MM-DD)")
     parser.add_argument("--start", help="Data inicial (YYYY-MM-DD)")
     parser.add_argument("--end", help="Data final (YYYY-MM-DD)")

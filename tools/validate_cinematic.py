@@ -536,7 +536,7 @@ def run():
             folder = Path(directory)
             stack.enter_context(patch.dict(os.environ, {
                 "HOME": str(folder), "USERPROFILE": str(folder), "HOMEDRIVE": folder.drive,
-                "HOMEPATH": str(folder)[len(folder.drive):], "LOCALAPPDATA": str(folder), "APPDATA": str(folder),
+                "HOMEPATH": str(folder)[len(folder.drive):], "LOCALAPPDATA": str(folder), "APPDATA": str(folder), "JARVIS_DATA_DIR": str(folder),
                 "HF_HOME": str(folder / "hf"), "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
                 "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HF_TOKEN": "offline-validation-no-token",
                 "GOOGLE_CLOUD_PROJECT": "", "GOOGLE_APPLICATION_CREDENTIALS": "",

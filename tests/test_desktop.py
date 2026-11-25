@@ -299,14 +299,17 @@ class GlobalHotkeyTests(unittest.TestCase):
 
 class DesktopTests(unittest.TestCase):
     def test_startup_entry_is_explicit_and_removable(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        base_dir = Path(__file__).resolve().parent.parent / "reports" / "tmp-tests"
+        base_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=str(base_dir)) as temporary:
             base = Path(temporary)
             app = base / "jarvis.py"
             app.write_text("# test", encoding="utf-8")
             with patch.dict(os.environ, {"APPDATA": str(base)}):
                 startup = StartupManager(app)
                 self.assertTrue(startup.set_enabled(True))
-                content = startup.path.read_text(encoding="utf-8")
+                content = startup.path.read_bytes().decode("utf-8")
+                self.assertEqual("REM criado-pelo-assistente", content.split("\r\n")[1])
                 self.assertIn(str(app.resolve()), content)
                 self.assertTrue(startup.enabled())
                 self.assertFalse(startup.set_enabled(False))
