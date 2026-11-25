@@ -35,29 +35,27 @@ import assistant_names
 
 
 def _resolve_data_dir() -> Path:
-    """Resolve data directory with fallback for permission issues."""
-    # Allow explicit override
+    """Pasta de dados: JARVIS_DATA_DIR se definida, senão <projeto>\\data."""
     override = os.environ.get("JARVIS_DATA_DIR")
     if override:
         return Path(override)
-    # Standard location
-    primary = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisLucas"
-    # Test write access
+    return Path(__file__).resolve().parent / "data"
+
+
+def data_dir_problem(path: Path) -> str:
+    """Devolve "" se a pasta aceita gravação; senão a mensagem para o usuário."""
     try:
-        primary.mkdir(parents=True, exist_ok=True)
-        test_file = primary / ".write_test"
-        test_file.write_text("test")
-        test_file.unlink()
-        return primary
-    except (OSError, PermissionError):
-        pass
-    # Fallback: project-local data directory
-    fallback = Path(__file__).resolve().parent / "data"
-    fallback.mkdir(parents=True, exist_ok=True)
-    return fallback
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError:
+        return f"Não consigo gravar em {path}. As mudanças desta sessão não serão salvas."
+    return ""
 
 
 DATA_DIR = _resolve_data_dir()
+DATA_DIR_PROBLEM = data_dir_problem(DATA_DIR)
 from desktop_theme import (BG, PANEL, FG, MUTED, CYAN, BORDER, SURFACE,
                            install_theme)
 ACCENT = CYAN
@@ -285,13 +283,20 @@ class App:
         self._pipeline_working = False
         self._pipeline_tools_policy = {}
         self.drag_origin = None
-        self.startup = StartupManager(Path(__file__))
+        self.startup = StartupManager(Path(__file__), name=appearance.assistant_name(self))
+        try:
+            # Ligada: regrava o .cmd com o Python e o script atuais (ex.: projeto movido).
+            self.startup.refresh()
+        except OSError:
+            pass
         self.hotkey = GlobalHotkey(self.events)
         self.wake = WakeWordEngine(DATA_DIR / "wake_jarvis.npz", self.events)
         self.tray = None
         self.make_ui()
         self.update_connection_label()
         self.update_usage()
+        if DATA_DIR_PROBLEM and getattr(self, "status", None) is not None:
+            self.status.set(DATA_DIR_PROBLEM)
         if self.profile_store.last_error:
             self.append("Perfil não carregado", self.profile_store.last_error + " — padrão temporário; arquivo preservado.")
         root.protocol("WM_DELETE_WINDOW", self.hide_window)
@@ -3103,7 +3108,7 @@ def main():
         error_msg = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
         messagebox.showerror("Assistente", f"Erro ao iniciar: {error_msg}\n\n"
-                             f"Confira a pasta %LOCALAPPDATA%\\JarvisLucas e tente novamente.")
+                             f"Confira a pasta {DATA_DIR} e tente novamente.")
         root.destroy()
         return
     root.mainloop()

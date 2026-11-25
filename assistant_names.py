@@ -60,6 +60,13 @@ def refresh_visible(app, name: str) -> None:
         except Exception:
             # Diálogo já fechado: o widget foi destruído. Não pode impedir o aviso de status.
             pass
+    set_startup_name = getattr(getattr(app, "startup", None), "set_name", None)
+    if callable(set_startup_name):
+        try:
+            set_startup_name(name)
+        except Exception:
+            # Falha de disco na pasta de inicialização não pode impedir o resto da troca de nome.
+            pass
 
 
 def _profile_name(app) -> str:

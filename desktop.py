@@ -4,38 +4,115 @@ from __future__ import annotations
 import ctypes
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 
+_STARTUP_MARKER = "REM criado-pelo-assistente"
+_LEGACY_STARTUP_NAME = "JarvisLucas.cmd"
+_LEGACY_STARTUP_LINE = re.compile(r'start "" "[^"]*pythonw?\.exe" "[^"]*jarvis\.py"',
+                                  re.IGNORECASE)
+_FORBIDDEN_FILE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+_SPACE_RUN = re.compile(r"\s+")
+_RESERVED_FILE_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"COM{number}" for number in range(1, 10)]
+    + [f"LPT{number}" for number in range(1, 10)])
+
+
+def startup_file_name(name: str) -> str:
+    """Nome seguro para o .cmd da pasta Startup, sem extensão."""
+    cleaned = _FORBIDDEN_FILE_CHARS.sub("", str(name))
+    cleaned = _SPACE_RUN.sub(" ", cleaned).strip(" .")
+    if not cleaned:
+        return "Assistente"
+    if cleaned.upper() in _RESERVED_FILE_NAMES:
+        return f"{cleaned} (assistente)"
+    return cleaned
+
+
+def _is_own_startup_file(path: Path) -> bool:
+    """Arquivo .cmd criado pelo Jarvis: marcador nas 3 primeiras linhas, ou o legado JarvisLucas.cmd."""
+    try:
+        if not path.is_file() or path.suffix.lower() != ".cmd":
+            return False
+        with path.open("rb") as handle:
+            head = [handle.readline().decode("utf-8", "replace").rstrip("\r\n") for _ in range(3)]
+        if _STARTUP_MARKER in head:
+            return True
+        if path.name.lower() == _LEGACY_STARTUP_NAME.lower():
+            text = path.read_bytes().decode("utf-8", "replace")
+            return any(_LEGACY_STARTUP_LINE.fullmatch(line) for line in text.splitlines())
+        return False
+    except OSError:
+        return False
+
 
 class StartupManager:
-    def __init__(self, app_path: Path):
+    def __init__(self, app_path: Path, name: str = "Jarvis"):
         appdata = os.environ.get("APPDATA", "")
-        self.path = (Path(appdata) / "Microsoft" / "Windows" / "Start Menu" /
-                     "Programs" / "Startup" / "JarvisLucas.cmd") if appdata else None
+        self.folder = (Path(appdata) / "Microsoft" / "Windows" / "Start Menu" /
+                       "Programs" / "Startup") if appdata else None
         self.app_path = Path(app_path).resolve()
+        self.path = self._path_for(name)
+
+    def _path_for(self, name):
+        if self.folder is None:
+            return None
+        return self.folder / f"{startup_file_name(name)}.cmd"
+
+    def _own_files(self):
+        if self.folder is None or not self.folder.is_dir():
+            return []
+        return [item for item in self.folder.glob("*.cmd") if _is_own_startup_file(item)]
 
     def enabled(self):
         return self.path is not None and self.path.is_file()
 
     def set_enabled(self, enabled):
+        if not enabled:
+            for item in self._own_files():
+                item.unlink(missing_ok=True)
+            return False
         if self.path is None:
             raise OSError("A pasta de inicialização do Windows não foi encontrada.")
-        if not enabled:
-            self.path.unlink(missing_ok=True)
+        self._install(self.path)
+        return True
+
+    def set_name(self, name):
+        was_on = bool(self._own_files())
+        new_path = self._path_for(name)
+        if was_on:
+            # Grava o novo antes de apagar o antigo: se falhar, nada some.
+            self._install(new_path)
+        self.path = new_path
+
+    def refresh(self):
+        if not self.enabled() or not _is_own_startup_file(self.path):
             return False
+        self._write(self.path)
+        return True
+
+    def _install(self, path):
+        self._write(path)
+        for item in self._own_files():
+            if item != path:
+                item.unlink(missing_ok=True)
+
+    def _write(self, path):
+        if path.exists() and not _is_own_startup_file(path):
+            raise OSError("Já existe na pasta de inicialização um arquivo com este nome que não foi criado pelo programa.")
         python = Path(sys.executable)
         pythonw = python.with_name("pythonw.exe") if os.name == "nt" else python
         executable = pythonw if pythonw.is_file() else python
         for value in (str(executable), str(self.app_path)):
             if '"' in value or "\n" in value or "\r" in value:
-                raise OSError("O caminho do Jarvis não é seguro para a inicialização.")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        content = f'@echo off\r\nstart "" "{executable}" "{self.app_path}"\r\n'
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(content, encoding="utf-8")
-        temporary.replace(self.path)
-        return True
+                raise OSError("O caminho do programa não é seguro para a inicialização.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        content = f'@echo off\r\n{_STARTUP_MARKER}\r\nstart "" "{executable}" "{self.app_path}"\r\n'
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_bytes(content.encode("utf-8"))
+        temporary.replace(path)
 
 
 class _WindowsMessage(ctypes.Structure):

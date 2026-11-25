@@ -152,7 +152,7 @@ class SettingsTests(unittest.TestCase):
             data = Path(directory)
             stack.enter_context(patch.dict(os.environ, {
                 "HOME": directory, "USERPROFILE": directory, "APPDATA": directory,
-                "LOCALAPPDATA": directory, "HF_HOME": str(data / "hf"),
+                "LOCALAPPDATA": directory, "JARVIS_DATA_DIR": str(data), "HF_HOME": str(data / "hf"),
                 "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
                 "GOOGLE_CLOUD_PROJECT": "", "GOOGLE_APPLICATION_CREDENTIALS": "",
                 "GEMINI_API_KEY": "", "VERTEX_API_KEY": ""}))
