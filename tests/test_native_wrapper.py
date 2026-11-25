@@ -3,12 +3,15 @@ from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
 import socket
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import native_wrapper as wrapper
+
+ORIGINAL_BRANDED_EXE = wrapper._branded_exe
 
 URL = 'http://127.0.0.1:43123/#token=' + 'a' * 43
 
@@ -62,6 +65,8 @@ class NativeHUDTests(unittest.TestCase):
         self.sea = self.stack.enter_context(patch.object(wrapper, '_launch_sea',
             side_effect=wrapper.NativeHUDUnavailable('legacy disabled in tests')))
         self.stack.enter_context(patch.dict(os.environ, {}, clear=True))
+        self.brand = self.stack.enter_context(patch.object(wrapper, '_branded_exe',
+            side_effect=lambda exe, name: exe))
 
     def snapshot(self):
         return {p.relative_to(self.fx.root): (p.read_bytes(), p.stat().st_mtime_ns)
@@ -252,6 +257,51 @@ class NativeHUDTests(unittest.TestCase):
         self.assertEqual(self.sleep.call_count, 1)
         self.fx.package.unlink()
         self.assertIsNone(wrapper._launch_custom(URL))
+
+    def test_launch_uses_branded_copy_when_name_is_set(self):
+        copy = self.fx.exe.parent / 'Assistente-central.exe'
+        self.brand.side_effect = lambda exe, name: copy
+        process = Mock()
+        process.poll.return_value = None
+        with patch.object(wrapper, '_assistant_name_for_hud', return_value='Sexta'), \
+             patch.object(wrapper.subprocess, 'Popen', return_value=process) as launch:
+            self.assertIs(wrapper.launch_native_app(URL), process)
+        self.assertEqual(launch.call_args.args[0][0], str(copy))
+        self.brand.assert_called_once_with(self.fx.exe, 'Sexta')
+        self.assertEqual(launch.call_args.kwargs['env']['JARVIS_HUD_NAME'], 'Sexta')
+        self.assertEqual(launch.call_count, 1)
+        self.assertEqual(self.sleep.call_count, 15)
+
+    def test_branded_copy_exiting_early_falls_back_to_original(self):
+        copy = self.fx.exe.parent / 'Assistente-central.exe'
+        self.brand.side_effect = lambda exe, name: copy
+        dead = Mock()
+        dead.poll.return_value = 1
+        alive = Mock()
+        alive.poll.return_value = None
+        with patch.object(wrapper, '_assistant_name_for_hud', return_value='Sexta'), \
+             patch.object(wrapper.subprocess, 'Popen', side_effect=[dead, alive]) as launch:
+            self.assertIs(wrapper.launch_native_app(URL), alive)
+        self.assertEqual(launch.call_args_list[0].args[0][0], str(copy))
+        self.assertEqual(launch.call_args_list[1].args[0][0], str(self.fx.exe))
+        self.assertEqual(self.sleep.call_count, 16)
+
+    def test_no_name_skips_branding(self):
+        process = Mock()
+        process.poll.return_value = None
+        with patch.object(wrapper, '_assistant_name_for_hud', return_value=''), \
+             patch.object(wrapper.subprocess, 'Popen', return_value=process) as launch:
+            self.assertIs(wrapper.launch_native_app(URL), process)
+        self.brand.assert_not_called()
+        self.assertEqual(launch.call_args.args[0][0], str(self.fx.exe))
+
+    def test_branded_exe_helper_falls_back_on_error(self):
+        failing = SimpleNamespace(branded_executable=Mock(side_effect=RuntimeError('x')))
+        with patch.dict(sys.modules, {'branded_runtime': failing}):
+            self.assertEqual(ORIGINAL_BRANDED_EXE(self.fx.exe, 'Sexta'), self.fx.exe)
+        working = SimpleNamespace(branded_executable=Mock(return_value=Path('copia.exe')))
+        with patch.dict(sys.modules, {'branded_runtime': working}):
+            self.assertEqual(ORIGINAL_BRANDED_EXE(self.fx.exe, 'Sexta'), Path('copia.exe'))
 
 
 if __name__ == '__main__':

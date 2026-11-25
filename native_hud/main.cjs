@@ -10,6 +10,8 @@ const NAME = (process.env.JARVIS_HUD_NAME || '').trim().slice(0, 24) || 'Central
 // Sem nome recebido, o título não repete "Central · Central".
 const ERROR_TITLE = NAME === 'Central' ? 'Central indisponível' : `${NAME} · Central indisponível`;
 app.setName(NAME);
+// Id fixo: a barra de tarefas agrupa as janelas do mesmo jeito, seja qual for o nome do exe.
+app.setAppUserModelId('assistente.central');
 
 // Debug log to temp file (visible even in GUI subsystem)
 const DEBUG = process.env.JARVIS_HUD_DEBUG === '1';

@@ -59,6 +59,8 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
   app.whenReady=()=>Promise.resolve(); app.commandLine={hasSwitch:name=>name==='user-data-dir'};
   app.getAppPath=()=>__dirname; app.quit=()=>{};
   app.setName=()=>{}; app.setPath=()=>{};
+  let appUserModelId;
+  app.setAppUserModelId=id=>{appUserModelId=id;};
   let instance, creates=0, ipc, requestFilter, permissionRequest, permissionCheck, devicePermission;
   let ownerProbe, ownerDead=false, quitCalled=false;
   app.quit=()=>{quitCalled=true;};
@@ -93,6 +95,7 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
     setTimeout:()=>1,clearTimeout:()=>{},setInterval:(callback,ms)=>{assert.equal(ms,1000);ownerProbe=callback;return 1;},
     clearInterval:()=>{},});
   await Promise.resolve();
+  assert.equal(appUserModelId,'assistente.central');
   assert.equal(creates,1);assert.equal(instance.options.frame,false);assert.equal(instance.options.transparent,true);
   const prefs=instance.options.webPreferences;
   assert.equal(prefs.sandbox,true);assert.equal(prefs.contextIsolation,true);assert.equal(prefs.nodeIntegration,false);
