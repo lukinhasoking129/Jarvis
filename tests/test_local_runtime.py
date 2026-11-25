@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from jarvis import App, CONVERSATION_MODES
+from assistente import App, CONVERSATION_MODES
 from local_providers.base import EngineSession, Msg
 from local_runtime import LocalPipelineRuntime
 

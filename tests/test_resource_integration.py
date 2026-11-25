@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from actions import LocalActions, PERSONAL_ACTIONS
-from jarvis import App, CONVERSATION_MODES
+from assistente import App, CONVERSATION_MODES
 from knowledge import KnowledgeBase
 from learning import LearningInbox
 from local_assistant import LocalAssistant

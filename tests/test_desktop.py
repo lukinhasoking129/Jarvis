@@ -303,7 +303,7 @@ class DesktopTests(unittest.TestCase):
         base_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=str(base_dir)) as temporary:
             base = Path(temporary)
-            app = base / "jarvis.py"
+            app = base / "assistente.py"
             app.write_text("# test", encoding="utf-8")
             with patch.dict(os.environ, {"APPDATA": str(base)}):
                 startup = StartupManager(app)

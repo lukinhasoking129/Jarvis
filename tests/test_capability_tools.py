@@ -18,7 +18,7 @@ from actions import LocalActions
 from capability_tools import declarations, receipt, write_names
 from completion_notices import CompletionNotices
 from creative_tasks import CreativeTaskService
-from jarvis import App
+from assistente import App
 from knowledge import KnowledgeBase
 from learning import LearningInbox
 from local_assistant import LocalAssistant

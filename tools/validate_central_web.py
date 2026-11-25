@@ -28,8 +28,8 @@ OUT = ROOT / 'validation_central_motion'
 REPORT = ROOT / 'VALIDACAO_CENTRAL_MOVIMENTO.json'
 CHROME = Path('C:/Program Files/Google/Chrome/Application/chrome.exe')
 SOURCES = ['central_web_host.py','central_web_server.py','central_web.html','central_web.css',
-           'central_web.js','jarvis.py','cinematic_ui.py','audio.py','device_audio.py','live_audio.py',
-           'vendor/three.module.min.js','jarvis-brand.png','jarvis.ico','native_wrapper.py']
+           'central_web.js','assistente.py','cinematic_ui.py','audio.py','device_audio.py','live_audio.py',
+           'vendor/three.module.min.js','marca.png','icone.ico','native_wrapper.py']
 
 def hashes():
     return {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in SOURCES}
@@ -125,7 +125,7 @@ async def scenario(app, root, server, chrome_dir):
             return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
           };
           return {type:'img',source:new URL(image.currentSrc).pathname,width:image.naturalWidth,height:image.naturalHeight,
-                  image_sha256:await digest(image.currentSrc),icon_sha256:await digest('/jarvis.ico')};
+                  image_sha256:await digest(image.currentSrc),icon_sha256:await digest('/icone.ico')};
         })()""")
         # SVG-based brand mark is the canonical implementation
         assert brand['type'] == 'svg', brand

@@ -3,7 +3,7 @@ import threading
 import unittest
 from unittest.mock import MagicMock
 
-from jarvis import App
+from assistente import App
 
 
 class AppStateTests(unittest.TestCase):

@@ -8,7 +8,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-import jarvis
+import assistente
 
 
 class AppStartupTests(unittest.TestCase):
@@ -18,15 +18,15 @@ class AppStartupTests(unittest.TestCase):
             target = folder / "audio.json"
             if write_file:
                 target.write_text(json.dumps(settings), encoding="utf-8")
-            stack.enter_context(patch.object(jarvis, "DATA_DIR", folder))
+            stack.enter_context(patch.object(assistente, "DATA_DIR", folder))
             # Disable hardware/OS entrypoints, not the actual App constructor/UI.
             for name in ("ensure_tray", "refresh_wake_listener", "_start_background_warmup"):
-                stack.enter_context(patch.object(jarvis.App, name))
-            stack.enter_context(patch.object(jarvis.GlobalHotkey, "start"))
-            stack.enter_context(patch.object(jarvis.GlobalHotkey, "stop"))
+                stack.enter_context(patch.object(assistente.App, name))
+            stack.enter_context(patch.object(assistente.GlobalHotkey, "start"))
+            stack.enter_context(patch.object(assistente.GlobalHotkey, "stop"))
             root = tk.Tk()
             root.withdraw()
-            app = jarvis.App.__new__(jarvis.App)
+            app = assistente.App.__new__(assistente.App)
             initialized = False
             try:
                 app.__init__(root)

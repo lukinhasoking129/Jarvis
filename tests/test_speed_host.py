@@ -50,9 +50,9 @@ class SpeedHostTests(unittest.TestCase):
                                  **RESOURCE_SETTINGS, **updates})
 
     def test_startup_warmup_hook_has_no_calls_or_attribute_access(self):
-        # Loading jarvis imports has data-directory side effects: compile only
+        # Loading assistente imports has data-directory side effects: compile only
         # the exact production hook from the source AST, never import App.
-        source = Path(__file__).resolve().parents[1] / "jarvis.py"
+        source = Path(__file__).resolve().parents[1] / "assistente.py"
         tree = ast.parse(source.read_text(encoding="utf-8"))
         app = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "App")
         method = next(node for node in app.body if isinstance(node, ast.FunctionDef)

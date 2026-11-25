@@ -22,14 +22,14 @@ LEGACY_NAME = "JarvisLucas.cmd"
 
 
 class StartupFolderCase(unittest.TestCase):
-    """Cria APPDATA temporário, um jarvis.py falso e a pasta Startup dentro dele."""
+    """Cria APPDATA temporário, um assistente.py falso e a pasta Startup dentro dele."""
 
     def setUp(self):
         TEMP_BASE.mkdir(parents=True, exist_ok=True)
         temporary = tempfile.TemporaryDirectory(dir=str(TEMP_BASE))
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        self.app = self.base / "jarvis.py"
+        self.app = self.base / "assistente.py"
         self.app.write_text("# test", encoding="utf-8")
         patcher = patch.dict(os.environ, {"APPDATA": str(self.base)})
         patcher.start()

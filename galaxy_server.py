@@ -137,7 +137,7 @@ class GalaxyChatServer:
         """
         try:
             # Tenta usar LocalAssistant se disponível no contexto Jarvis
-            from jarvis import App
+            from assistente import App
             import sys
             
             # Procura instância App ativa

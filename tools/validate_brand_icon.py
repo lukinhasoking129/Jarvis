@@ -16,8 +16,8 @@ from tools.build_brand_icon import SIZES
 
 
 def verify():
-    source = ROOT / 'jarvis-brand.png'
-    ico_path = ROOT / 'jarvis.ico'
+    source = ROOT / 'marca.png'
+    ico_path = ROOT / 'icone.ico'
     with Image.open(source) as image:
         master = image.convert('RGBA')
     assert master.size == (256, 256)
@@ -30,7 +30,7 @@ def verify():
             difference = ImageChops.difference(actual, expected)
             assert all(channel.getbbox() is None for channel in difference.split()), size
     header = (ROOT / 'central_web.html').read_text(encoding='utf-8')
-    assert 'src="/jarvis-brand.png"' in header and 'href="/jarvis.ico"' in header
+    assert 'src="/marca.png"' in header and 'href="/icone.ico"' in header
     packaged = ROOT / 'Jarvis Central-win32-x64' / 'resources' / 'app' / 'icon.ico'
     assert packaged.read_bytes() == ico_path.read_bytes(), 'BrowserWindow icon differs'
     # Inspect actual RT_GROUP_ICON/RT_ICON, not merely the file beside the EXE.
@@ -80,7 +80,7 @@ def verify():
         assert matched, 'EXE embedded icons differ from canonical ICO'
     finally:
         kernel.FreeLibrary(handle)
-    result = {'status':'PASS','canonical_image':'jarvis-brand.png','pixel_identical_sizes':list(SIZES),
+    result = {'status':'PASS','canonical_image':'marca.png','pixel_identical_sizes':list(SIZES),
               'header_uses_canonical_image':True,'packaged_window_icon_identical':True,
               'exe_embedded_icon_frames_identical':True,'matching_pe_groups':matched,
               'icon_sha256':hashlib.sha256(expected_ico).hexdigest(),

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 from desktop_theme import install_theme, style_tree, PANEL
-from jarvis import App
+from assistente import App
 
 
 class DesktopThemeTests(unittest.TestCase):

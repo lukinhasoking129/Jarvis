@@ -8,7 +8,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
-def build(source: Path = ROOT / 'jarvis-brand.png', output: Path = ROOT / 'jarvis.ico') -> None:
+def build(source: Path = ROOT / 'marca.png', output: Path = ROOT / 'icone.ico') -> None:
     with Image.open(source) as image:
         master = image.convert('RGBA')
     frames = []

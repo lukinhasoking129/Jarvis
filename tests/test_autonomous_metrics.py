@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from autonomous_metrics import AutonomousMetric, MetricsLogger, generate_daily_summary
-from jarvis import App
+from assistente import App
 
 
 class AutonomousMetricsTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class AutonomousMetricsTests(unittest.TestCase):
             app._pipeline_tools_policy = {"autonomous": True}
             app._local_assistant = SimpleNamespace(session_id="test-session", turn_id="1")
             try:
-                with patch("jarvis.get_metrics_logger", return_value=logger):
+                with patch("assistente.get_metrics_logger", return_value=logger):
                     for status in ("approved", "unchanged", "pending", "failed"):
                         app._record_pipeline_metric(
                             "tool_call", tool_name="propor_aprendizado", status=status,

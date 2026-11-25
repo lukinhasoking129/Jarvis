@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from actions import LocalActions
-from jarvis import App
+from assistente import App
 from knowledge import KnowledgeBase
 from learning import LearningInbox
 from local_assistant import LocalAssistant

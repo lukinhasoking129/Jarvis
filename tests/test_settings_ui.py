@@ -157,24 +157,24 @@ class SettingsTests(unittest.TestCase):
                 "GOOGLE_CLOUD_PROJECT": "", "GOOGLE_APPLICATION_CREDENTIALS": "",
                 "GEMINI_API_KEY": "", "VERTEX_API_KEY": ""}))
             stack.enter_context(patch.object(Path, "home", return_value=data))
-            import jarvis
+            import assistente
             import core
             import local_providers.registry as registry
-            stack.enter_context(patch.object(jarvis, "DATA_DIR", data))
+            stack.enter_context(patch.object(assistente, "DATA_DIR", data))
             stack.enter_context(patch.object(registry, "_CACHE_DIR", data / "cache"))
             stack.enter_context(patch.object(registry, "_CACHE_FILE", data / "cache" / "fingerprints.json"))
             external = []
             for target in ("socket.socket.connect", "socket.create_connection", "subprocess.Popen"):
                 external.append(stack.enter_context(patch(target, side_effect=AssertionError("External I/O forbidden"))))
             for name in ("Speaker", "VoiceInput", "WakeWordEngine", "LiveConversation", "GlobalHotkey"):
-                stack.enter_context(patch.object(jarvis, name))
-            stack.enter_context(patch.object(jarvis.StartupManager, "enabled", return_value=False))
+                stack.enter_context(patch.object(assistente, name))
+            stack.enter_context(patch.object(assistente.StartupManager, "enabled", return_value=False))
             for name in ("ensure_tray", "refresh_wake_listener", "check_reminders", "_start_background_warmup"):
-                stack.enter_context(patch.object(jarvis.App, name, lambda *_args: None))
+                stack.enter_context(patch.object(assistente.App, name, lambda *_args: None))
             providers = stack.enter_context(patch.object(core, "get_available_providers", return_value={}))
-            devices = stack.enter_context(patch.object(jarvis, "input_devices", return_value=[]))
+            devices = stack.enter_context(patch.object(assistente, "input_devices", return_value=[]))
             self.root.tk.call("tk", "scaling", 2.0)  # 150% of the 96-DPI baseline.
-            app = jarvis.App(self.root)
+            app = assistente.App(self.root)
             identity = (id(app.chat), id(app.prompt), id(app.history), id(app._pipeline_runtime))
             try:
                 self.assertEqual(app.memory.path.parent, data)

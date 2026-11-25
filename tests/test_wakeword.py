@@ -241,7 +241,7 @@ class WakeTrainingNameTests(unittest.TestCase):
 
     def test_train_saves_name_and_reports_it(self):
         with tempfile.TemporaryDirectory() as folder:
-            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            engine = WakeWordEngine(Path(folder) / "ativacao_voz.npz", queue.Queue())
             seen = self.run_train(engine, "Sexta", [word_signal(), word_signal(), word_signal()])
             self.assertEqual(seen, [True])
             self.assertFalse(engine.training)
@@ -254,19 +254,19 @@ class WakeTrainingNameTests(unittest.TestCase):
 
     def test_npz_with_only_templates_means_jarvis(self):
         with tempfile.TemporaryDirectory() as folder:
-            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            engine = WakeWordEngine(Path(folder) / "ativacao_voz.npz", queue.Queue())
             np.savez_compressed(engine.model_path,
                                 templates=np.vstack([fingerprint(word_signal())] * 3))
             self.assertEqual(engine.trained_name(), "Jarvis")
 
     def test_missing_file_means_no_trained_name(self):
         with tempfile.TemporaryDirectory() as folder:
-            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            engine = WakeWordEngine(Path(folder) / "ativacao_voz.npz", queue.Queue())
             self.assertIsNone(engine.trained_name())
 
     def test_training_flag_returns_to_false_after_failure_and_keeps_old_file(self):
         with tempfile.TemporaryDirectory() as folder:
-            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            engine = WakeWordEngine(Path(folder) / "ativacao_voz.npz", queue.Queue())
             np.savez_compressed(engine.model_path,
                                 templates=np.vstack([fingerprint(word_signal())] * 3),
                                 name=np.array("Jarvis"))
@@ -279,7 +279,7 @@ class WakeTrainingNameTests(unittest.TestCase):
 
     def test_start_announces_saved_name(self):
         with tempfile.TemporaryDirectory() as folder:
-            engine = WakeWordEngine(Path(folder) / "wake_jarvis.npz", queue.Queue())
+            engine = WakeWordEngine(Path(folder) / "ativacao_voz.npz", queue.Queue())
             np.savez_compressed(engine.model_path,
                                 templates=np.vstack([fingerprint(word_signal())] * 3),
                                 name=np.array("Sexta"))
@@ -291,6 +291,45 @@ class WakeTrainingNameTests(unittest.TestCase):
                 engine.thread.join(2)
             states = [value for kind, value in drain(engine.events) if kind == "wake_state"]
             self.assertIn("Aguardando “Sexta” localmente.", states)
+
+
+class ModelPathTests(unittest.TestCase):
+    def test_copies_legacy_model_to_new_name_and_keeps_legacy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            legacy = data / "wake_jarvis.npz"
+            legacy.write_bytes(b"legacy-model")
+            result = wakeword.model_path(data)
+            self.assertEqual(result, data / "ativacao_voz.npz")
+            self.assertEqual(result.read_bytes(), b"legacy-model")
+            self.assertEqual(legacy.read_bytes(), b"legacy-model")
+
+    def test_keeps_new_model_and_does_not_overwrite_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            legacy = data / "wake_jarvis.npz"
+            new = data / "ativacao_voz.npz"
+            legacy.write_bytes(b"legacy-model")
+            new.write_bytes(b"new-model")
+            self.assertEqual(wakeword.model_path(data), new)
+            self.assertEqual(new.read_bytes(), b"new-model")
+            self.assertEqual(legacy.read_bytes(), b"legacy-model")
+
+    def test_returns_new_name_without_creating_file_when_nothing_exists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            self.assertEqual(wakeword.model_path(data), data / "ativacao_voz.npz")
+            self.assertEqual(list(data.iterdir()), [])
+
+    def test_copy_failure_falls_back_to_legacy_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            legacy = data / "wake_jarvis.npz"
+            legacy.write_bytes(b"legacy-model")
+            with patch("wakeword.shutil.copy2", side_effect=OSError("disco ocupado")):
+                self.assertEqual(wakeword.model_path(data), legacy)
+            self.assertFalse((data / "ativacao_voz.npz").exists())
+            self.assertEqual(legacy.read_bytes(), b"legacy-model")
 
 
 if __name__ == "__main__":

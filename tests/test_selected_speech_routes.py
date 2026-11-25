@@ -174,7 +174,7 @@ class SelectedSpeechRouteTests(unittest.TestCase):
             h.app.last_answer = "Synthetic replay answer"
             h.app.replay()
             h.app.speaker.say.assert_called_once_with("Synthetic replay answer")
-            h.app.conversation_mode.set(fixtures.jarvis.CONVERSATION_MODES[2])
+            h.app.conversation_mode.set(fixtures.assistente.CONVERSATION_MODES[2])
             h.app.replay()
             self.assertEqual(h.app.speaker.say.call_count, 1)
             h.speech_factory.assert_not_called()

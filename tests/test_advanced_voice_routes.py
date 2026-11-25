@@ -170,7 +170,7 @@ TEXT = "Agora vou conferir os detalhes da configuração antes de explicar os pr
 
 class AppVoiceRoutesTests(unittest.TestCase):
     def setUp(self):
-        from jarvis import App, CONVERSATION_MODES
+        from assistente import App, CONVERSATION_MODES
         from local_runtime import LocalPipelineRuntime
         from voice_integration import VoiceSessionPolicy
         self.app = app = App.__new__(App)
@@ -274,7 +274,7 @@ class AppVoiceRoutesTests(unittest.TestCase):
             self.assertEqual(self.app._audio_captured_at, 100.25)
             return 20
         self.app.voice.record.side_effect = record
-        with patch("jarvis.time.monotonic", return_value=100.25):
+        with patch("assistente.time.monotonic", return_value=100.25):
             self.app._start_pipeline_audio_capture()
         self.now = 500  # recognition delay must use original capture time
         policy = self.app._voice_session
@@ -284,7 +284,7 @@ class AppVoiceRoutesTests(unittest.TestCase):
         self.app.recording = False
         self.app._ptt_mode = False
         self.app.voice.record.side_effect = None
-        with patch("jarvis.time.monotonic", return_value=501):
+        with patch("assistente.time.monotonic", return_value=501):
             self.app._start_pipeline_audio_capture()
         self.assertFalse(self.app._audio_explicit_user.is_set())
         self.assertEqual(self.app._audio_captured_at, 501)
@@ -293,7 +293,7 @@ class AppVoiceRoutesTests(unittest.TestCase):
 
 class SelectedOutputAppTests(unittest.TestCase):
     def setUp(self):
-        from jarvis import App
+        from assistente import App
         from voice_integration import VoiceSessionPolicy
         self.app = App.__new__(App)
         self.app.output_preference = {"name": "Selected speaker", "hostapi": "Fake API"}

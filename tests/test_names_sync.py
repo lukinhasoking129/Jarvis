@@ -58,7 +58,7 @@ def make_app(profile_name="Jarvis", error=None, live=False, pipeline=False):
 
 
 def wire_hook(app):
-    # Em jarvis.py, App.apply_appearance chama assistant_names.apply_to_app.
+    # Em assistente.py, App.apply_appearance chama assistant_names.apply_to_app.
     app.apply_appearance = lambda data: assistant_names.apply_to_app(app, data)
     return app
 

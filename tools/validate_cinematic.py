@@ -323,7 +323,7 @@ def exercise_data(app, report):
                             "busy_reads_allowed_mutations_disabled": True}
 
 
-def one_scale(jarvis, tk, folder, percent, blocked_calls):
+def one_scale(assistente, tk, folder, percent, blocked_calls):
     started = time.monotonic()
     report = {"scale_percent": percent, "requested_tk_scaling": 96 / 72 * percent / 100,
               "viewport": list(VIEWPORT), "status": "failed", "errors": [], "modes": {},
@@ -333,7 +333,7 @@ def one_scale(jarvis, tk, folder, percent, blocked_calls):
     with ExitStack() as stack:
         data = folder / str(percent)
         data.mkdir()
-        stack.enter_context(patch.object(jarvis, "DATA_DIR", data))
+        stack.enter_context(patch.object(assistente, "DATA_DIR", data))
         try:
             root = tk.Tk()
             root.withdraw()
@@ -348,7 +348,7 @@ def one_scale(jarvis, tk, folder, percent, blocked_calls):
             report["actual_tk_scaling"] = float(root.tk.call("tk", "scaling"))
             stack.enter_context(patch.object(root, "winfo_screenwidth", return_value=VIEWPORT[0]))
             stack.enter_context(patch.object(root, "winfo_screenheight", return_value=VIEWPORT[1]))
-            app = jarvis.App(root)
+            app = assistente.App(root)
             app.speak_enabled.set(False)
             app.resident_enabled.set(False)
             app.local_actions_enabled.set(False)
@@ -372,7 +372,7 @@ def one_scale(jarvis, tk, folder, percent, blocked_calls):
                         "chat": app.chat.get("1.0", "end"), "prompt": app.prompt.get("1.0", "end"),
                         "history": list(app.history)}
             report["runtime_scope"] = "Inert identity fixture only; no live session/model created."
-            report["synthetic"] = seed_synthetic(app, jarvis.KINDS)
+            report["synthetic"] = seed_synthetic(app, assistente.KINDS)
             owner = threading.get_ident()
             for service, method in ((app.memory, "records"), (app.learning, "pending"),
                                     (app, "cinematic_node_details")):
@@ -519,7 +519,7 @@ def run():
                                "cleanup": item.get("cleanup"), "errors": item.get("errors", [])}
                               for item in previous.get("scenarios", [])]})
         report["prior_failure_historical"] = historical
-    for name in ("jarvis.py", "cinematic_ui.py", "app_panels.py", "learning.py"):
+    for name in ("assistente.py", "cinematic_ui.py", "app_panels.py", "learning.py"):
         report["source_sha256"][name] = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
     audit = EntryAudit()
     sys.addaudithook(audit)
@@ -549,26 +549,26 @@ def run():
             stack.enter_context(patch.object(registry, "_CACHE_DIR", cache))
             stack.enter_context(patch.object(registry, "_CACHE_FILE", cache / "fingerprints.json"))
             import tkinter as tk
-            import jarvis
+            import assistente
             import phone_link
             report["tk_version"] = str(tk.TkVersion)
             for method in ("ensure_tray", "refresh_wake_listener", "check_reminders"):
-                stack.enter_context(patch.object(jarvis.App, method, noop))
+                stack.enter_context(patch.object(assistente.App, method, noop))
             for method in ("start", "stop"):
-                stack.enter_context(patch.object(jarvis.GlobalHotkey, method, noop))
+                stack.enter_context(patch.object(assistente.GlobalHotkey, method, noop))
             for method in ("start_local_pipeline", "start_live_conversation", "begin_mic", "activate_voice",
                            "_start_pipeline_audio_capture", "send", "capture", "capture_overlay", "test_local_pipeline"):
-                stack.enter_context(patch.object(jarvis.App, method, blocked("App." + method)))
-            for cls, method in ((jarvis.Speaker, "say"), (jarvis.VoiceInput, "record"),
-                                (jarvis.WakeWordEngine, "start"), (jarvis.WakeWordEngine, "train"),
-                                (jarvis.LiveConversation, "start")):
+                stack.enter_context(patch.object(assistente.App, method, blocked("App." + method)))
+            for cls, method in ((assistente.Speaker, "say"), (assistente.VoiceInput, "record"),
+                                (assistente.WakeWordEngine, "start"), (assistente.WakeWordEngine, "train"),
+                                (assistente.LiveConversation, "start")):
                 stack.enter_context(patch.object(cls, method, blocked(cls.__name__ + "." + method)))
             for method in ("detect_phone_link", "open_phone_link"):
                 stack.enter_context(patch.object(phone_link, method, blocked("phone_link." + method)))
-            stack.enter_context(patch.object(jarvis, "input_devices", blocked("input_devices")))
+            stack.enter_context(patch.object(assistente, "input_devices", blocked("input_devices")))
             for percent in (100, 125, 150):
                 print(f"Cinematic validation: Tk scaling {percent}% (not OS DPI)", flush=True)
-                report["scenarios"].append(one_scale(jarvis, tk, folder, percent, blocked_calls))
+                report["scenarios"].append(one_scale(assistente, tk, folder, percent, blocked_calls))
     except Exception:
         report["errors"].append(traceback.format_exc())
     finally:

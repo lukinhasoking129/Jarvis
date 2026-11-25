@@ -18,7 +18,7 @@ from tools import validate_cinematic as base
 
 REPORT = ROOT / 'VALIDACAO_DESIGN_DESKTOP.json'
 IMAGES = ROOT / 'validation_desktop'
-SOURCES = ('jarvis.py', 'desktop_theme.py', 'settings_ui.py', 'cinematic_ui.py',
+SOURCES = ('assistente.py', 'desktop_theme.py', 'settings_ui.py', 'cinematic_ui.py',
            'visual_core.py', 'memory_ui.py', 'app_panels.py', 'tools/validate_desktop_design.py')
 
 
@@ -42,7 +42,7 @@ def capture_window(window, name):
 
 
 def settings_checks(app, report):
-    import jarvis
+    import assistente
     root = app.root
     checks = []
     identity = (id(app.chat), id(app.prompt), id(app.history), id(app._pipeline_runtime))
@@ -50,7 +50,7 @@ def settings_checks(app, report):
                             ('audio', 'configure_audio'), ('experience', 'configure_experience'),
                             ('knowledge', 'configure_knowledge')):
         # Device names synthetic; never touch microphone/hardware. No Test button invoked.
-        with patch.object(jarvis, 'input_devices', return_value=[]):
+        with patch.object(assistente, 'input_devices', return_value=[]):
             getattr(app, method)()
         host = app._settings_window
         host.dialog.geometry('1000x680+24+24')
@@ -98,7 +98,7 @@ def settings_checks(app, report):
 
 
 def main():
-    import jarvis
+    import assistente
     started = time.monotonic()
     IMAGES.mkdir(exist_ok=True)
     before = source_hashes()
@@ -147,7 +147,7 @@ def main():
     base.exercise_data = exercise
     base.one_scale = scale
     # Warmup was added after the historical harness: explicitly suppress it here.
-    with patch.object(jarvis.App, '_start_background_warmup', base.noop):
+    with patch.object(assistente.App, '_start_background_warmup', base.noop):
         report = base.run()
     after = source_hashes()
     report.update({'design_revision': 'Observatório / original vector and desktop settings',

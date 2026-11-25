@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 ELECTRON_BUILD_DIR = ROOT / 'electron_build'
-ELECTRON_LAUNCHER = ROOT / 'Jarvis Central.bat'
+ELECTRON_LAUNCHER = ROOT / 'Central.bat'
 NATIVE_HUD_DIR = ROOT / 'native_hud'
 HUD_FILES = ('main.cjs', 'preload.cjs', 'geometry.cjs')
 NATIVEFIER_APP_DIR = ROOT / 'Jarvis Central-win32-x64'

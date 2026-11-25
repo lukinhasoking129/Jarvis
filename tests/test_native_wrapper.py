@@ -34,7 +34,7 @@ def runtime():
         legacy_json.write_bytes(b'legacy config must remain byte-identical')
         build_json = build / 'nativefier.json'
         build_json.write_bytes(b'not JSON; must not even be read')
-        launcher = root / 'Jarvis Central.bat'
+        launcher = root / 'Central.bat'
         launcher.write_bytes(b'@call "%~dp02_INICIAR.bat" %*\r\n')
         with patch.multiple(wrapper, ROOT=root, ELECTRON_BUILD_DIR=build,
                             ELECTRON_LAUNCHER=launcher, NATIVE_HUD_DIR=sources,

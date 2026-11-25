@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 import central_web_host as bridge
 from central_web_server import CentralWebServer, MAX_SNAPSHOT_BYTES, _command, _snapshot_bytes
-import jarvis
+import assistente
 
 try:
     from . import test_advanced_app_startup as startup_fixture
@@ -127,7 +127,7 @@ class CentralWebHostTests(unittest.TestCase):
     @contextmanager
     def transport(self, app):
         # Constructor/publish/drain are real and thread-safe, but start is NEVER called.
-        server = CentralWebServer(Path(jarvis.__file__).parent)
+        server = CentralWebServer(Path(assistente.__file__).parent)
         self.assertIsNone(server._server)
         self.assertIsNone(server._thread)
         app._central_server = server
@@ -253,7 +253,7 @@ class CentralWebHostTests(unittest.TestCase):
     def test_validated_worker_draft_then_send_runs_actual_app_route_on_tk_owner(self):
         with self.host() as host:
             app = host.app
-            app.conversation_mode.set(jarvis.CONVERSATION_MODES[2])
+            app.conversation_mode.set(assistente.CONVERSATION_MODES[2])
             owner = threading.get_ident()
             observed = []
 

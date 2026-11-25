@@ -466,7 +466,7 @@ class AutonomousStateManager:
 
 
 # ──────────────────────────────────────────────────────────────
-# Funções de conveniência para integração com jarvis.py
+# Funções de conveniência para integração com assistente.py
 # ──────────────────────────────────────────────────────────────
 
 def create_autonomous_state_manager(db_path: Path) -> AutonomousStateManager:

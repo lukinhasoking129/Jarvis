@@ -37,8 +37,8 @@ _ASSETS = {
     "/": ("central_web.html", "text/html; charset=utf-8"),
     "/central_web.js": ("central_web.js", "text/javascript; charset=utf-8"),
     "/central_web.css": ("central_web.css", "text/css; charset=utf-8"),
-    "/jarvis-brand.png": ("jarvis-brand.png", "image/png"),
-    "/jarvis.ico": ("jarvis.ico", "image/x-icon"),
+    "/marca.png": ("marca.png", "image/png"),
+    "/icone.ico": ("icone.ico", "image/x-icon"),
     "/vendor/three.module.min.js": ("vendor/three.module.min.js", "text/javascript; charset=utf-8"),
 }
 _DEFAULT_STATE = {

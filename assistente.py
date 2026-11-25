@@ -29,7 +29,7 @@ from system_prompts import get_system_prompt
 from memory_ui import show_memory_learning_dialog
 from autonomous_metrics import init_metrics_logger, get_metrics_logger
 from desktop import GlobalHotkey, StartupManager, TrayController
-from wakeword import WakeWordEngine
+from wakeword import WakeWordEngine, model_path
 import appearance
 import assistant_names
 
@@ -290,7 +290,7 @@ class App:
         except OSError:
             pass
         self.hotkey = GlobalHotkey(self.events)
-        self.wake = WakeWordEngine(DATA_DIR / "wake_jarvis.npz", self.events)
+        self.wake = WakeWordEngine(model_path(DATA_DIR), self.events)
         self.tray = None
         self.make_ui()
         self.update_connection_label()

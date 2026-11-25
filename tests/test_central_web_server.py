@@ -23,8 +23,8 @@ class CentralWebServerTests(unittest.TestCase):
             "/": b'<!doctype html><script type="module" src="/central_web.js"></script>',
             "/central_web.js": b'const token = new URLSearchParams(location.hash.slice(1)).get("token");',
             "/central_web.css": b"canvas { display:block; }",
-            "/jarvis-brand.png": b"\x89PNG\r\n\x1a\nbrand-fixture",
-            "/jarvis.ico": b"\x00\x00\x01\x00icon-fixture",
+            "/marca.png": b"\x89PNG\r\n\x1a\nbrand-fixture",
+            "/icone.ico": b"\x00\x00\x01\x00icon-fixture",
             "/vendor/three.module.min.js": b"export const localFixture = true;",
         }
         names = {"/": "central_web.html"}
