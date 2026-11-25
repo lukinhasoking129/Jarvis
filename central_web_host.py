@@ -18,6 +18,7 @@ from memory import MemoryError
 from memory_relations import MemoryRelations
 from native_wrapper import launch_native_app
 import appearance
+import settings_host
 from system_metrics import get_snapshot as get_system_snapshot, initialize as init_system_metrics, close as close_system_metrics
 
 
@@ -95,6 +96,17 @@ def initialize(app):
     app._central_group_result = {'sequence': 0, 'ok': False, 'message': ''}
     # Initialize system metrics collector (background daemon thread)
     init_system_metrics(app)
+    settings_host.initialize(app)
+
+
+def _settings_block(app):
+    """Bloco 'settings' do snapshot; nunca derruba a Central nem vaza o texto de erro."""
+    try:
+        return settings_host.snapshot(app)
+    except Exception:
+        return {'rev': 0, 'open': False,
+                'result': {'sequence': 0, 'key': '', 'ok': False, 'needs_confirmation': False,
+                           'message': 'Configurações indisponíveis no momento.'}}
 
 
 def _clip(value, byte_limit):
@@ -514,6 +526,7 @@ def snapshot(app):
     result['system'] = get_system_snapshot()
     result['hub'] = hub_snapshot(app)
     result['wake'] = _wake_state(app)
+    result['settings'] = _settings_block(app)
     result['draft_push'] = getattr(app, '_central_draft_push', 0)
     
     # Bound encoded JSON, including escaped control characters/multi-byte text.
@@ -845,6 +858,26 @@ def _command(app, command):
                     app.status.set('Workspace não disponível.')
             except Exception as exc:
                 app.status.set(f'Erro ao criar grupo: {exc}')
+    elif kind == 'settings_view':
+        settings_host.view(app, command['open'], command.get('section', settings_host._state(app)['section']))
+        server = getattr(app, '_central_server', None)
+        if server is not None:
+            server.publish(snapshot(app))
+    elif kind == 'settings_set':
+        settings_host.set_value(app, command['key'], command['value'], command.get('confirmed', False))
+        server = getattr(app, '_central_server', None)
+        if server is not None:
+            server.publish(snapshot(app))
+    elif kind == 'settings_group':
+        settings_host.apply_group(app, command['group'], command['values'], command.get('confirmed', False))
+        server = getattr(app, '_central_server', None)
+        if server is not None:
+            server.publish(snapshot(app))
+    elif kind == 'settings_action':
+        settings_host.run_action(app, command['action'], command.get('id'))
+        server = getattr(app, '_central_server', None)
+        if server is not None:
+            server.publish(snapshot(app))
 
 
 AUTO_REFRESH_SECONDS = 2.0

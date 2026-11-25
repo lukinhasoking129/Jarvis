@@ -463,7 +463,7 @@ Jarvis estava fechado, são mostrados na próxima abertura.
 ## 7. Voz, visão e sessão Live
 
 O modo **Natural ao vivo** envia áudio PCM diretamente ao Gemini Live; não usa
-Whisper nem uma transcrição intermediária do pedido. A voz padrão é a masculina
+Whisper nem uma transcrição intermediária do pedido. A voz padrão é
 **Gacrux**, com diálogo afetivo ativado. Use headset para evitar que o microfone
 capte a própria resposta. A sessão não possui corte artificial por minutos ou por
 quantidade de falas: quando o serviço fornece retomada, o Jarvis renova a conexão e
