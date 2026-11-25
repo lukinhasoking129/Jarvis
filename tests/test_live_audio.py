@@ -54,6 +54,18 @@ class NoiseGateTests(unittest.TestCase):
         self.assertIn("abrir_arquivo_autorizado", prompt)
 
 
+class LivePromptVoiceTests(unittest.TestCase):
+    def test_live_prompt_does_not_fix_voice_gender_or_age(self):
+        prompts = (live_system(),
+                   live_system(screen_enabled=True, actions_enabled=True, wake_word_enabled=True))
+        for prompt in prompts:
+            lowered = " ".join(prompt.lower().split())
+            self.assertNotIn("masculina", lowered)
+            self.assertNotIn("madura", lowered)
+            self.assertNotIn("feminina", lowered)
+            self.assertIn("natural, calma e calorosa", lowered)
+
+
 class ReceiveTests(unittest.TestCase):
     def test_session_keeps_screen_and_optional_confirmation_choices(self):
         live = LiveConversation(queue.Queue(), object())

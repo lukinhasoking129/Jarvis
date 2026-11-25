@@ -1365,16 +1365,9 @@ class App:
             self.notifications_enabled.set(values["notifications"].get())
             self.vision_scope.set(scope_labels[scope_value.get()])
             self.private_windows.set(private_value.get()[:500])
-            self.root.attributes("-topmost", self.always_on_top.get())
-            self.pin_button.configure(text="◆" if self.always_on_top.get() else "◇")
             if not self._save_preferences_or_report(dialog):
                 return
-            if self.resident_enabled.get():
-                self.ensure_tray()
-            elif self.tray is not None:
-                self.tray.stop()
-                self.tray = None
-            self.refresh_wake_listener()
+            self.apply_preferences_effects()
             dialog.destroy()
             if self.local_wake_enabled.get() and not self.wake.trained():
                 messagebox.showinfo("Palavra de ativação",
@@ -1386,6 +1379,17 @@ class App:
         ttk.Button(buttons, text="Salvar", command=save).pack(side="left")
         ttk.Button(buttons, text="Cancelar", command=dialog.destroy).pack(side="right")
         dialog.grab_set()
+
+    def apply_preferences_effects(self):
+        """Aplica já as preferências gravadas: janela acima das outras, bandeja e escuta local."""
+        self.root.attributes("-topmost", self.always_on_top.get())
+        self.pin_button.configure(text="◆" if self.always_on_top.get() else "◇")
+        if self.resident_enabled.get():
+            self.ensure_tray()
+        elif self.tray is not None:
+            self.tray.stop()
+            self.tray = None
+        self.refresh_wake_listener()
 
     def configure_knowledge(self, owner=None):
         if self.busy:

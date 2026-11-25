@@ -18,6 +18,8 @@ import socket
 import threading
 from typing import Any
 
+import settings_schema
+
 
 MAX_SNAPSHOT_BYTES = 1024 * 1024
 MAX_COMMAND_BYTES = 8192
@@ -110,6 +112,26 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict:
             raise ValueError("duplicate JSON field")
         result[key] = value
     return result
+
+
+def _settings_value(kind: str, value: Any, max_text: int) -> None:
+    """Camada 1 de um valor de Configurações: só tipo, finitude, tamanho e UTF-8."""
+    if kind == "bool":
+        if type(value) is not bool:
+            raise ValueError("invalid settings value")
+    elif kind == "number":
+        # Inteiro é sempre finito; float pode ser inf/nan vindo de 1e400.
+        if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+            raise ValueError("invalid settings value")
+    elif kind == "integer":
+        if type(value) is not int:
+            raise ValueError("invalid settings value")
+    elif kind in ("choice", "text"):
+        if type(value) is not str or len(value) > max_text:
+            raise ValueError("invalid settings value")
+        value.encode("utf-8")
+    else:
+        raise ValueError("invalid settings value")
 
 
 def _command(body: bytes) -> dict:
@@ -219,6 +241,58 @@ def _command(body: bytes) -> dict:
             raise ValueError("invalid proposal_id")
         if command["action"] not in ("approve", "wait", "reject"):
             raise ValueError("invalid action")
+    elif kind == "settings_view":
+        if set(command) not in ({"type", "open"}, {"type", "open", "section"}):
+            raise ValueError("invalid settings_view command")
+        if type(command["open"]) is not bool:
+            raise ValueError("invalid settings_view command")
+        if "section" in command and (type(command["section"]) is not str
+                                     or command["section"] not in settings_schema.SECTIONS):
+            raise ValueError("invalid settings_view section")
+    elif kind == "settings_set":
+        if set(command) not in ({"type", "key", "value"}, {"type", "key", "value", "confirmed"}):
+            raise ValueError("invalid settings_set command")
+        if "confirmed" in command and type(command["confirmed"]) is not bool:
+            raise ValueError("invalid settings_set command")
+        key = command["key"]
+        if type(key) is not str or len(key) > 64:
+            raise ValueError("invalid settings_set key")
+        option = settings_schema.option(key)
+        if option is None:
+            raise ValueError("unknown settings_set key")
+        _settings_value(option.kind, command["value"], 500)
+    elif kind == "settings_group":
+        if set(command) not in ({"type", "group", "values"},
+                                {"type", "group", "values", "confirmed"}):
+            raise ValueError("invalid settings_group command")
+        if "confirmed" in command and type(command["confirmed"]) is not bool:
+            raise ValueError("invalid settings_group command")
+        name = command["group"]
+        grupo = settings_schema.group(name) if type(name) is str else None
+        if grupo is None:
+            raise ValueError("unknown settings_group group")
+        values = command["values"]
+        if type(values) is not dict:
+            raise ValueError("invalid settings_group values")
+        campos = {campo.name: campo for campo in grupo.fields}
+        for nome, valor in values.items():
+            campo = campos.get(nome)
+            if campo is None:
+                raise ValueError("unknown settings_group field")
+            limite = campo.max_length if campo.max_length > 0 else 500
+            _settings_value(campo.kind, valor, limite)
+    elif kind == "settings_action":
+        action = command.get("action")
+        if type(action) is not str or action not in settings_schema.ACTIONS:
+            raise ValueError("unknown settings_action action")
+        _, takes_id = settings_schema.ACTIONS[action]
+        if takes_id:
+            if set(command) != {"type", "action", "id"}:
+                raise ValueError("invalid settings_action command")
+            if type(command["id"]) is not int or command["id"] < 1:
+                raise ValueError("invalid settings_action id")
+        elif set(command) != {"type", "action"}:
+            raise ValueError("invalid settings_action command")
     else:
         raise ValueError("unknown command")
     return command
