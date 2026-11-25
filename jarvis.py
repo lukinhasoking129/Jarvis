@@ -728,6 +728,9 @@ class App:
 
     def configure_connection(self):
         if self.busy:
+            msg = "Encerre a conversa atual antes de mudar a conexão."
+            self.status.set(msg)
+            messagebox.showinfo("Configurações", msg)
             return
         from settings_ui import settings_page
         dialog, frame, footer = settings_page(self, "connection")
@@ -816,6 +819,9 @@ class App:
     def configure_providers(self):
         """Configure local LLM/STT/TTS providers for offline mode."""
         if self.busy:
+            msg = "Encerre a conversa atual antes de mudar os provedores."
+            self.status.set(msg)
+            messagebox.showinfo("Configurações", msg)
             return
         try:
             from core import get_available_providers
@@ -933,6 +939,10 @@ class App:
     def test_local_pipeline(self, parent):
         """Start the actual local route, not a metadata-only discovery test."""
         if self.busy:
+            return
+        if not messagebox.askyesno("Pipeline local",
+                                   "Isso carrega o modelo local e inicia uma conversa. Continuar?",
+                                   parent=parent):
             return
         parent.destroy()
         self.conversation_mode.set(CONVERSATION_MODES[2])
@@ -1076,9 +1086,9 @@ class App:
         from continuity_ui import continuity_dialog
         return continuity_dialog(self)
 
-    def configure_night_study(self):
+    def configure_night_study(self, owner=None):
         from night_study_ui import show_night_study_dialog
-        return show_night_study_dialog(self, owner=getattr(self, '_settings_dialog', None))
+        return show_night_study_dialog(self, owner=owner)
 
     def night_study_snapshot(self):
         from night_study_host import snapshot
@@ -1317,20 +1327,27 @@ class App:
         ttk.Button(action_row, text="Autoevolução · propostas e habilidades…",
                    command=self.configure_evolution).pack(anchor="w", pady=3)
         ttk.Button(action_row, text="Estudo noturno local e limitado…",
-                   command=self.configure_night_study).pack(anchor="w", pady=3)
+                   command=lambda: self.configure_night_study(owner=dialog)).pack(anchor="w", pady=3)
         ttk.Button(action_row, text="Galáxia 3D de conhecimento…",
                    command=self.configure_galaxy).pack(anchor="w", pady=3)
         ttk.Button(action_row, text="Consolidação suspensa",
                    command=lambda: self.run_manual_memory_consolidation(dialog)).pack(anchor="w", pady=3)
 
         def save():
+            current = {"screen": self.live_screen_enabled.get(),
+                       "actions": self.local_actions_enabled.get(),
+                       "autonomous": self.autonomous_mode.get()}
+            wanted = {"screen": values["screen"].get(),
+                      "actions": values["actions"].get(),
+                      "autonomous": values["autonomous"].get()}
+            final = self._confirm_risky_enable(dialog, current, wanted)
             try:
                 self.startup.set_enabled(values["startup"].get())
             except OSError as exc:
                 messagebox.showerror("Inicialização", str(exc), parent=dialog)
                 return
-            self.live_screen_enabled.set(values["screen"].get())
-            self.local_actions_enabled.set(values["actions"].get())
+            self.live_screen_enabled.set(final["screen"])
+            self.local_actions_enabled.set(final["actions"])
             self.action_confirmations_enabled.set(values["confirm"].get())
             self.semantic_ui_enabled.set(values["semantic"].get())
             self.wake_word_enabled.set(values["ambient"].get())
@@ -1339,13 +1356,14 @@ class App:
             self.resident_enabled.set(values["resident"].get())
             self.local_wake_enabled.set(values["local_wake"].get())
             self.always_on_top.set(values["top"].get())
-            self.autonomous_mode.set(values["autonomous"].get())
+            self.autonomous_mode.set(final["autonomous"])
             self.notifications_enabled.set(values["notifications"].get())
             self.vision_scope.set(scope_labels[scope_value.get()])
             self.private_windows.set(private_value.get()[:500])
             self.root.attributes("-topmost", self.always_on_top.get())
             self.pin_button.configure(text="◆" if self.always_on_top.get() else "◇")
-            self.save_audio_preferences()
+            if not self._save_preferences_or_report(dialog):
+                return
             if self.resident_enabled.get():
                 self.ensure_tray()
             elif self.tray is not None:
@@ -1551,40 +1569,10 @@ class App:
                   command=lambda value: pause_label.set(f"{float(value):.1f} s")).pack(fill="x")
         ttk.Label(frame, textvariable=pause_label).pack(anchor="w")
         def save(test=False):
-            self.silence_seconds.set(round(silence.get(), 1))
             preference = next(identity for label, identity in choices if label == value.get())
             live_voice = LIVE_VOICES[voice.get()]
-            try:
-                target = DATA_DIR / "audio.json"
-                temporary = target.with_suffix(".tmp")
-                audio_settings = {"device": preference,
-                                  "output_device": getattr(self, 'output_preference', None),
-                                  "language": getattr(self, 'language_preference', 'pt-BR'),
-                                  "tts_backend": getattr(self, 'tts_backend', 'piper'),
-                                  "voicestudio": getattr(self, 'voicestudio_config', {}),
-                                  "silence_seconds": self.silence_seconds.get(),
-                                  "live_voice": live_voice,
-                                  "screen_enabled": self.live_screen_enabled.get(),
-                                  "actions_enabled": self.local_actions_enabled.get(),
-                                  "confirmations_enabled": self.action_confirmations_enabled.get(),
-                                  "wake_word_enabled": self.wake_word_enabled.get(),
-                                  "memory_enabled": self.memory_enabled.get(),
-                                  "semantic_enabled": self.semantic_ui_enabled.get(),
-                                  "resident_enabled": self.resident_enabled.get(),
-                                  "local_wake_enabled": self.local_wake_enabled.get(),
-                                  "always_on_top": self.always_on_top.get(),
-                                  "compact_mode": self.compact_mode.get(),
-                                  "vision_scope": self.vision_scope.get(),
-                                  "vision_scope_v2": True,
-                                  "private_windows": self.private_windows.get()}
-                temporary.write_text(json.dumps(audio_settings, ensure_ascii=False, indent=2),
-                                     encoding="utf-8")
-                temporary.replace(target)
-            except OSError:
-                messagebox.showerror("Áudio", "Não consegui salvar a seleção.", parent=dialog)
+            if not self._apply_audio_selection(dialog, preference, live_voice, silence.get()):
                 return
-            self.audio_preference = preference
-            self.live_voice = live_voice
             self.speech_status.set(f"Voz econômica: Antônio · voz natural ao vivo: {live_voice}")
             dialog.destroy()
             if test:
@@ -2212,11 +2200,16 @@ class App:
         return True
 
     def save_audio_preferences(self):
-        """Persiste opções não secretas; falha de disco não impede a sessão atual."""
+        """Único gravador de audio.json. Preserva chaves que não conhece; devolve True/False."""
         try:
             target = DATA_DIR / "audio.json"
             temporary = target.with_suffix(".tmp")
-            settings = {"device": self.audio_preference,
+            try:
+                existing = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                existing = None
+            settings = dict(existing) if isinstance(existing, dict) else {}
+            known = {"device": self.audio_preference,
                         "output_device": getattr(self, 'output_preference', None),
                         "language": getattr(self, 'language_preference', 'pt-BR'),
                         "tts_backend": getattr(self, 'tts_backend', 'piper'),
@@ -2238,12 +2231,55 @@ class App:
                         "private_windows": self.private_windows.get(),
                         "autonomous_mode": self.autonomous_mode.get(),
                         "notifications_enabled": self.notifications_enabled.get()}
+            settings.update(known)
             temporary.write_text(json.dumps(settings, ensure_ascii=False, indent=2),
                                  encoding="utf-8")
             temporary.replace(target)
             return True
         except OSError:
             return False
+
+    def _apply_audio_selection(self, dialog, preference, live_voice, silence):
+        """Aplica a seleção do diálogo Áudio e grava; se a gravação falhar, volta ao valor anterior."""
+        previous_device, previous_voice, previous_silence = (
+            self.audio_preference, self.live_voice, self.silence_seconds.get())
+        self.audio_preference = preference
+        self.live_voice = live_voice
+        self.silence_seconds.set(round(silence, 1))
+        if self.save_audio_preferences():
+            return True
+        self.audio_preference = previous_device
+        self.live_voice = previous_voice
+        self.silence_seconds.set(previous_silence)
+        messagebox.showerror("Áudio", "Não consegui salvar a seleção.", parent=dialog)
+        return False
+
+    def _save_preferences_or_report(self, dialog):
+        """Grava as preferências; se falhar, mostra o erro e devolve False (a janela não fecha)."""
+        if self.save_audio_preferences():
+            return True
+        messagebox.showerror(
+            "Preferências",
+            "Não foi possível salvar as preferências. Confira a pasta de dados e tente de novo.",
+            parent=dialog)
+        return False
+
+    def _confirm_risky_enable(self, dialog, old, new):
+        """Pergunta antes de ligar opções de risco; desligar nunca pergunta. Devolve os valores finais."""
+        questions = {
+            "screen": "Compartilhar a tela no Gemini Live? Imagens da tela serão enviadas ao Google "
+                      "durante a conversa ao vivo.",
+            "actions": "Permitir controle local de aplicativos? O assistente poderá abrir programas "
+                       "e executar ações no computador quando você pedir.",
+            "autonomous": "Ligar a autonomia local? No pipeline local, o assistente poderá pesquisar "
+                          "na web sem pedir confirmação a cada vez.",
+        }
+        final = dict(new)
+        for key, question in questions.items():
+            if not old.get(key) and new.get(key):
+                if not messagebox.askyesno("Configurações", question, parent=dialog):
+                    final[key] = False
+        return final
 
     def pause_conversation(self):
         was_speaking = self.waiting_for_speech is not None
