@@ -39,6 +39,13 @@ _ASSETS = {
     "/": ("central_web.html", "text/html; charset=utf-8"),
     "/central_web.js": ("central_web.js", "text/javascript; charset=utf-8"),
     "/central_web.css": ("central_web.css", "text/css; charset=utf-8"),
+    # Tela de Configurações: módulo, estilo e um arquivo por seção.
+    "/central_settings.js": ("central_settings.js", "text/javascript; charset=utf-8"),
+    "/central_settings.css": ("central_settings.css", "text/css; charset=utf-8"),
+    "/settings_permissoes.js": ("settings_permissoes.js", "text/javascript; charset=utf-8"),
+    "/settings_sistema.js": ("settings_sistema.js", "text/javascript; charset=utf-8"),
+    "/settings_ativacao.js": ("settings_ativacao.js", "text/javascript; charset=utf-8"),
+    "/settings_memoria.js": ("settings_memoria.js", "text/javascript; charset=utf-8"),
     "/marca.png": ("marca.png", "image/png"),
     "/icone.ico": ("icone.ico", "image/x-icon"),
     "/vendor/three.module.min.js": ("vendor/three.module.min.js", "text/javascript; charset=utf-8"),

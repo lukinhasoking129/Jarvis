@@ -120,6 +120,11 @@ async def scenario(app, root, server, port, process):
     captures, checks = [], []
     try:
         await page.wait("window.__centralDiagnostics?.().connected && window.__centralDiagnostics().nativeHost && window.__centralDiagnostics().layout==='panel' && window.__centralDiagnostics().renderedFrames>3", root)
+        # Sandbox: a página não enxerga Node/require, e o preload expõe onTopOption e bubble.
+        sandbox_no_node = await page.evaluate("typeof process==='undefined' && typeof require==='undefined'")
+        assert sandbox_no_node is True, 'Renderer com Node/require exposto (sandbox desligado)'
+        sandbox_features = await page.evaluate("window.jarvisWindow.features.onTopOption===true && window.jarvisWindow.features.bubble===true")
+        assert sandbox_features is True, 'Preload sem onTopOption/bubble'
         state = await page.evaluate(native)
         window_id = state['webContentsId']
         origin_url = await page.evaluate('location.href')
@@ -172,10 +177,37 @@ async def scenario(app, root, server, port, process):
 
         panel_ids = ['centralTop', 'panelTop', 'compactTop', 'settingsTop', 'composer', 'sendButton', 'listenButton', 'stopButton']
         await capture('panel', 'painel_420x560.png', panel_ids)
+        # Alfinete real do Painel: desliga o topo pelo botão, confere Win32 e o App, e liga de novo.
+        await page.evaluate("document.getElementById('panelPinTop').click()")
+        await page.wait("window.jarvisWindow.getState().then(s=>s.layout==='panel'&&s.alwaysOnTop===false&&s.onTop===false)", root)
+        unpinned = await page.evaluate(native)
+        assert native_style(unpinned) == {'topmost': False, 'visible': True}, unpinned
+        assert app.panel_on_top.get() is False
+        await page.evaluate("document.getElementById('panelPinTop').click()")
+        await page.wait("window.jarvisWindow.getState().then(s=>s.layout==='panel'&&s.alwaysOnTop===true&&s.onTop===true)", root)
+        repinned = await page.evaluate(native)
+        assert native_style(repinned) == {'topmost': True, 'visible': True}, repinned
+        assert app.panel_on_top.get() is True
+        pin_proof = {'unpinned_win32_topmost': False, 'unpinned_app_panel_on_top': False,
+                     'repinned_win32_topmost': True, 'repinned_app_panel_on_top': True}
+        # Configurações web: abrir não cria Toplevel do Tk, e Esc fecha a tela.
+        def visible_toplevels():
+            return sum(1 for w in root.winfo_children() if w.winfo_class() == 'Toplevel' and w.winfo_viewable())
+        tk_before = visible_toplevels()
+        await page.evaluate("document.getElementById('settingsTop').click()")
+        await page.wait("window.__centralDiagnostics().settingsScreen.open===true", root)
+        tk_open = visible_toplevels()
+        assert tk_open <= tk_before, (tk_before, tk_open)
+        await page.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Escape', 'code': 'Escape'})
+        await page.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': 'Escape', 'code': 'Escape'})
+        await page.wait("!window.__centralDiagnostics().settingsScreen.open", root)
+        settings_proof = {'tk_visible_toplevels_before': tk_before, 'tk_visible_toplevels_open': tk_open,
+                          'escape_closes_web_settings': True}
         await page.evaluate("document.getElementById('centralTop').click()")
         await capture('central', 'central_1280x800.png', panel_ids)
         await page.wait("window.__centralDiagnostics().visibleNodes===6", root)
-        await page.evaluate("document.querySelector('.node-item').click()")
+        # A lista de registros virou árvore: a folha é o item cujo ícone leva a cor do nó.
+        await page.evaluate("document.querySelector('.tree-item .tree-icon[style*=\"--node-color\"]').closest('.tree-item').click()")
         await page.wait('Boolean(window.__centralDiagnostics().selected)', root)
         selected = await page.evaluate("window.__centralDiagnostics().selected")
         await page.wait('window.__centralDiagnostics().geometries>26', root)
@@ -197,8 +229,9 @@ async def scenario(app, root, server, port, process):
         assert abs(returned['bounds']['x']-closed['bounds']['x']) <= 2 and abs(returned['bounds']['y']-closed['bounds']['y']) <= 2, {'closed': closed, 'moved': moved, 'returned': returned}
         assert await page.evaluate("document.querySelector('.conversation').getBoundingClientRect().width===0")
         # Real pointer input: click the actual orb overlay, not a state setter.
-        await page.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': 56, 'y': 56, 'button': 'left', 'clickCount': 1})
-        await page.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': 56, 'y': 56, 'button': 'left', 'clickCount': 1})
+        # Clique direito abre o menu (evento contextmenu); o clique esquerdo agora fala.
+        await page.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': 56, 'y': 56, 'button': 'right', 'clickCount': 1})
+        await page.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': 56, 'y': 56, 'button': 'right', 'clickCount': 1})
         await page.wait('window.__centralDiagnostics().compactMenuOpen', root)
         opened = await capture('compact', 'compacto_menu_240x360.png', ['compactOrbButton', 'centralMenu', 'panelMenu', 'compactMenuMode', 'settingsMenu', 'listenMenu', 'stopMenu'])
         assert opened['menuOpen'] and (opened['bounds']['width'], opened['bounds']['height']) == (240, 360), opened
@@ -210,14 +243,30 @@ async def scenario(app, root, server, port, process):
         await page.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Escape', 'code': 'Escape'})
         await page.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': 'Escape', 'code': 'Escape'})
         await page.wait('!window.__centralDiagnostics().compactMenuOpen', root)
-        await page.evaluate("document.getElementById('compactOrbButton').click();")
+        # Balão real: resposta nova sem voz, com o menu fechado, abre o balão (240x220) e volta a 112x112.
+        await page.wait("window.__centralDiagnostics().layout==='compact' && !window.__centralDiagnostics().compactMenuOpen", root)
+        bubble_before = await page.evaluate(native)
+        assert (bubble_before['bounds']['width'], bubble_before['bounds']['height']) == (112, 112), bubble_before
+        app.speak_enabled.set(False)
+        app.append('Jarvis', 'Resposta de teste sem voz, para o balão.')
+        expected_messages = list(app._central_messages)   # o balão muda a lista; a próxima captura compara com ela
+        await page.wait(f"window.jarvisWindow.getState().then(s=>s.bubble===true&&s.bounds.width===240&&s.bounds.height===220&&s.bounds.x+240==={bubble_before['bounds']['x'] + 112}&&s.bounds.y+220==={bubble_before['bounds']['y'] + 112})", root)
+        bubble_open = await page.evaluate(native)
+        region_bubble = native_region(bubble_open)
+        assert region_bubble['orb_center'] and not region_bubble['top_left'], region_bubble
+        captures.append(await page.capture('compacto_balao_240x220.png'))
+        await page.wait("window.jarvisWindow.getState().then(s=>s.bubble===false&&s.bounds.width===112&&s.bounds.height===112)", root, 12)
+        bubble_proof = {'open_size': [240, 220], 'anchor_bottom_right_kept': True,
+                        'orb_center_clickable': region_bubble['orb_center'],
+                        'top_left_click_through': not region_bubble['top_left'], 'auto_hide_back_to_112': True}
+        await page.evaluate("document.getElementById('compactOrbButton').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))")
         await page.wait('window.__centralDiagnostics().compactMenuOpen', root)
         await page.evaluate("document.getElementById('panelMenu').click()")
         await capture('panel', 'painel_retomado.png', panel_ids)
         # Every origin can reach every mode through the actual controls.
         await page.evaluate("document.getElementById('compactTop').click()")
         await page.wait("window.__centralDiagnostics().hostLayout==='compact'", root)
-        await page.evaluate("document.getElementById('compactOrbButton').click()")
+        await page.evaluate("document.getElementById('compactOrbButton').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))")
         await page.wait('window.__centralDiagnostics().compactMenuOpen', root)
         await page.evaluate("document.getElementById('centralMenu').click()")
         await page.wait("window.__centralDiagnostics().hostLayout==='central'", root)
@@ -266,7 +315,10 @@ async def scenario(app, root, server, port, process):
                 'native_region_closed': region_closed, 'native_region_menu': region_open,
                 'native_move_preserved_anchor': True,
                 'selection_draft_preserved': True, 'reduced_motion_frozen': True,
-                'recovery_without_legacy_chat': True, 'runtime_errors': errors, 'external_requests': external}
+                'recovery_without_legacy_chat': True, 'runtime_errors': errors, 'external_requests': external,
+                'sandbox_no_node_globals': sandbox_no_node, 'sandbox_onTop_bubble_features': sandbox_features,
+                'panel_pin_topmost': pin_proof, 'compact_bubble': bubble_proof,
+                'settings_without_tk': settings_proof}
     finally:
         try:
             await ws.close()
@@ -282,7 +334,12 @@ def main():
     report = {'status': 'FAILED'}
     originals = (socket.socket.connect, socket.getaddrinfo, socket.create_connection)
     try:
-        exe = native_wrapper.deploy_native_hud()
+        # deploy_native_hud() só sincroniza os .cjs e devolve Central.bat (abre o assistente inteiro).
+        # O validador precisa do electron.exe direto, com o mesmo argv de native_wrapper._start_electron.
+        native_wrapper.deploy_native_hud()
+        exe = native_wrapper.ELECTRON_BUILD_DIR / 'node_modules' / 'electron' / 'dist' / 'electron.exe'
+        if not exe.is_file():
+            raise FileNotFoundError('electron.exe ausente em electron_build/node_modules/electron/dist; rode npm ci em electron_build')
         with base.AdvancedAppStartupTests().host() as host, tempfile.TemporaryDirectory(prefix='jarvis-hud-validation-') as profile:
             app, root = host.app, host.root
             with patch.object(socket.socket, 'connect', originals[0]), patch.object(socket, 'getaddrinfo', originals[1]), patch.object(socket, 'create_connection', originals[2]):
@@ -296,6 +353,9 @@ def main():
                 app.workspace._drain_events()
                 app.workspace._nodes = base.make_nodes([{'id': i+1, 'kind': 'projeto', 'title': f'Registro temporário {i+1}', 'content': 'Dado sintético.'} for i in range(6)])
                 app.workspace.current_page = base.graph_page(app.workspace._nodes)
+                # A releitura automática (a cada 2 s) trocaria os 6 registros sintéticos pelo
+                # banco temporário vazio; neste validador ela fica desligada (0 desliga).
+                base.bridge.AUTO_REFRESH_SECONDS = 0
                 server = base.CentralWebServer(asset_dir=ROOT)
                 app._central_server = server
                 server.start()
@@ -306,7 +366,9 @@ def main():
                 with socket.socket() as probe:
                     probe.bind(('127.0.0.1', 0))
                     port = probe.getsockname()[1]
-                args = [str(exe), '--jarvis-url='+server.url, '--user-data-dir='+profile,
+                # Mesmo argv de native_wrapper._start_electron: o caminho do app vem logo após o exe.
+                args = [str(exe), str(native_wrapper.ELECTRON_BUILD_DIR), '--no-sandbox', '--in-process-gpu',
+                        '--user-data-dir='+profile, '--jarvis-url='+server.url,
                         '--remote-debugging-port='+str(port), '--remote-debugging-address=127.0.0.1',
                         '--disable-background-networking', '--disable-component-update',
                         '--use-gl=angle', '--use-angle=swiftshader']

@@ -1,4 +1,6 @@
 import * as THREE from '/vendor/three.module.min.js';
+// Tela de Configurações (central_settings.js); os ganchos estão marcados com "Configurações:".
+import { createSettings } from '/central_settings.js';
 
 // This view is a client of the existing Jarvis runtime. It never creates a model,
 // captures audio, fabricates records, or infers semantic relationships.
@@ -48,7 +50,20 @@ let connected = false, lastError = '', pendingSend = false, destroyed = false;
 const nativeBridge=window.jarvisWindow;
 const nativeHost=Boolean(nativeBridge && typeof nativeBridge.setPresentation==='function');
 const hasNative=method=>nativeHost && typeof nativeBridge[method]==='function';
-let compactMenuOpen=false,orbPointer=null,suppressOrbClick=false,compactFocusSequence=0;
+let compactMenuOpen=false,orbPointer=null,orbClickBlockedUntil=0,compactFocusSequence=0;
+// Recursos novos da ponte (onTop, bubble): só vão no pedido quando existem, porque o host antigo recusa chaves novas.
+const nativeFeature=name=>nativeHost && Boolean(nativeBridge.features) && nativeBridge.features[name]===true;
+// 11B: topo por modo, vindo do snapshot (hud). presentationSent guarda o último pedido mandado à janela.
+let hud={panel_on_top:true,compact_on_top:true},presentationSent=null;
+const onTopSent={panel:null,compact:null};
+// 3A: alfinete do Painel. pending é o valor pedido enquanto o resultado não volta.
+let pin={pending:null,error:'',seen:undefined,timer:0,errorTimer:0};
+// 2A: orbe do Compacto. Clique fala ou para; clique direito, segurar ou tecla Menu abre o menu.
+const ORB_BUSY=new Set(['listening','speaking','thinking']),ORB_HOLD_MS=500,ORB_MOVE_PX=5;
+let orbGesture={type:'',at:0};
+// 4A: balão do Compacto para resposta que não foi falada.
+const BUBBLE_MS=8000,BUBBLE_MAX_CHARS=280;
+let bubble={visible:false,text:'',until:0,timer:0,seenCount:null};
 let hubOpen=false,hubSequence=0,hubPendingAction=null,draftPushSeen=null,hubEvoSignature='';
 let retainedChatScroll={top:0,atBottom:true};
 // Node approval modal state
@@ -65,8 +80,18 @@ function nativeCall(method,payload) {
 }
 let nativeErrorText='',nativeErrorUntil=0;
 function nativeError() { nativeErrorText='Controle da janela indisponível. Tente novamente.';nativeErrorUntil=Date.now()+8000;$('compactMenuStatus').textContent=nativeErrorText; }
+function presentationPayload() {
+  const compact=layout==='compact',payload={layout,menuOpen:compact && compactMenuOpen};
+  // A Central nunca fica no topo: só Painel e Compacto levam onTop.
+  if(nativeFeature('onTopOption') && layout!=='central')payload.onTop=compact?hud.compact_on_top:hud.panel_on_top;
+  if(nativeFeature('bubble') && compact)payload.bubble=!compactMenuOpen && bubble.visible;
+  return payload;
+}
 function syncPresentation() {
-  return nativeCall('setPresentation',{layout,menuOpen:layout==='compact' && compactMenuOpen});
+  const payload=presentationPayload();
+  presentationSent=JSON.stringify(payload);
+  if(Object.hasOwn(payload,'onTop'))onTopSent[layout]=payload.onTop;
+  return nativeCall('setPresentation',payload);
 }
 
 function showNodeApprovalModal(proposal) {
@@ -110,14 +135,21 @@ $('nodeRejectBtn').addEventListener('click', () => handleNodeApproval('reject'))
 function updateCompactMenu() {
   $('compactMenu').hidden=!compactMenuOpen;
   $('compactOrbButton').setAttribute('aria-expanded',String(compactMenuOpen));
-  $('compactOrbButton').setAttribute('aria-label',nm(compactMenuOpen?'Fechar menu Jarvis':'Abrir menu Jarvis'));
+  updateOrbLabel();
   document.documentElement.dataset.compactMenuOpen=String(compactMenuOpen);
+}
+// 2A: o nome acessível diz o que o clique faz agora; a descrição (#compactOrbHint) conta como abrir o menu.
+function updateOrbLabel() {
+  const button=$('compactOrbButton');
+  const label=compactMenuOpen?'Fechar menu':ORB_BUSY.has(state.activity.mode)?'Parar':`Falar com ${appearance.name}`;
+  if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
 }
 function setCompactMenu(open,{focus=false}={}) {
   const next=layout==='compact' && Boolean(open);
   if(next===compactMenuOpen)return;
   const focusSequence=++compactFocusSequence;
   compactMenuOpen=next;updateCompactMenu();
+  if(next)hideBubble({sync:false});
   const presentation=syncPresentation();
   if(!focus)return;
   if(!next){$('compactOrbButton').focus({preventScroll:true});return;}
@@ -506,6 +538,10 @@ function updateSystemPanel(system) {
 function applyState(snapshot) {
   if(!snapshot || typeof snapshot!=='object')return;
   state=normalizeSnapshot(snapshot); nodes=state.nodes; groups=state.groups; edges=state.edges; relations=state.relations;
+  // 11B/3A: o hud chega antes do layout, para o primeiro pedido à janela já levar o topo certo.
+  const nextHud={panel_on_top:snapshot.hud?.panel_on_top!==false,compact_on_top:snapshot.hud?.compact_on_top!==false};
+  const hudChanged=nextHud.panel_on_top!==hud.panel_on_top || nextHud.compact_on_top!==hud.compact_on_top;
+  hud=nextHud;
   if(Number.isSafeInteger(state.draft_push)) {
     if(draftPushSeen!==null && state.draft_push>draftPushSeen && typeof state.draft==='string') {
       ui.composer.value=state.draft;
@@ -549,10 +585,15 @@ function applyState(snapshot) {
   if(Object.hasOwn(LAYOUT_NAMES,snapshot.layout) && Number.isSafeInteger(snapshot.layout_sequence) && (layoutSequence===null || snapshot.layout_sequence!==layoutSequence)) {
     layoutSequence=snapshot.layout_sequence;setLayout(snapshot.layout);
   }
+  // O topo do modo atual mudou (alfinete, Configurações ou janela antiga): a janela recebe de novo.
+  if(hudChanged && presentationSent!==null && JSON.stringify(presentationPayload())!==presentationSent)syncPresentation();
+  readPinResult(snapshot.settings);renderPin();
   if(snapshot.appearance && typeof snapshot.appearance==='object' && Number.isSafeInteger(snapshot.appearance_sequence) && snapshot.appearance_sequence!==appearanceSequence) {
     appearanceSequence=snapshot.appearance_sequence;applyAppearance(snapshot.appearance);savedAppearanceName=sanitizeAppearance(snapshot.appearance).name;
   }
   if(snapshot.wake && typeof snapshot.wake==='object') {lastWake=wakeState(snapshot.wake);renderWake();}
+  // Configurações: resultado das mudanças (settings.result) e valores quando a tela está aberta.
+  settingsUi.render(snapshot.settings);
   if(snapshot.appearance && typeof snapshot.appearance==='object')void syncLogo(snapshot.appearance.logo);
   const incomingFocus=Number(snapshot.focus_sequence);
   if(Number.isFinite(incomingFocus)) {
@@ -569,6 +610,7 @@ function applyState(snapshot) {
     if(diff)announceDiff(diff);
   }
   renderMessages();
+  checkBubble();
   if(queuedSubmission && state.messages.filter(m=>isUserRole(m.role) && plain(m.text).trim()===queuedSubmission.text).length>queuedSubmission.previousCount) {
     if(ui.composer.value.trim()===queuedSubmission.text)ui.composer.value='';
     queuedSubmission=null;typingUntil=0;notice('');
@@ -1063,6 +1105,7 @@ function updateActivity() {
   ui.inputMeter.style.width=`${state.activity.input_level*100}%`;ui.outputMeter.style.width=`${state.activity.output_level*100}%`;
   ui.listenButton.classList.toggle('active',mode==='listening');ui.listenButton.querySelector('span').textContent=mode==='listening'?'Ouvindo…':'Usar voz';
   $('listenMenu').textContent=mode==='listening'?'Parar escuta':'Usar voz';$('listenMenu').setAttribute('aria-pressed',String(mode==='listening'));
+  updateOrbLabel();
   $('compactMenuStatus').textContent=Date.now()<nativeErrorUntil?nativeErrorText:(ui.commandNotice.textContent || (connected?nm(config.title):nm('Aguardando conexão com Jarvis')));
   ui.sendButton.disabled=!connected || pendingSend || Boolean(queuedSubmission) || Boolean(state.pending) || ['thinking','speaking'].includes(state.activity.mode) || !ui.composer.value.trim();
 }
@@ -1106,7 +1149,8 @@ function sanitizeAppearance(value) {
   return result;
 }
 function renderStaticNames() {
-  const skip=element=>Boolean(element.closest('script,style,textarea,#messages .message-text,#appearanceDialog'));
+  // Configurações: a tela desenha o nome por conta própria (wakeView), então fica fora da troca.
+  const skip=element=>Boolean(element.closest('script,style,textarea,#messages .message-text,#appearanceDialog,#settingsScreen,#compactBubble'));
   const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   for(let node=walker.nextNode();node;node=walker.nextNode()) {
     if(!node.parentElement || skip(node.parentElement))continue;
@@ -1249,20 +1293,26 @@ const wakeNeedsAttention=(name,wake)=>wake.trained_name===null?wake.enabled:wake
 function setText(element,text) {
   if(element.textContent!==text)element.textContent=text;
 }
-function renderWake() {
+// Texto e estado do bloco "Ativação por voz". Configurações: a tela de Configurações usa a mesma função.
+function wakeView() {
   const wake=lastWake,name=savedAppearanceName,trained=wake.trained_name;
   let text,alert=false;
   if(trained===null && !wake.enabled) text='Ativação por voz desligada.';
   else if(trained===null) {text='A ativação por voz ainda não tem nome gravado.';alert=true;}
   else if(trained!==name) {text=`A ativação por voz ainda responde a “${trained}”.`;alert=true;}
   else text=`A ativação por voz responde a “${name}”.`;
-  appearanceUi.wakeBox.classList.toggle('appearance-wake-alert',alert && wakeNeedsAttention(name,wake));
-  setText(appearanceUi.wakeText,text);
-  appearanceUi.wakeHint.hidden=!(/\s/.test(name) || name.length>12);
-  appearanceUi.wakeTrain.disabled=wake.training;
-  setText(appearanceUi.wakeTrain,wake.training?'Gravando… diga o nome 3 vezes':`Gravar “${name}” e ativar escuta`);
-  appearanceUi.wakeLast.hidden=!wake.last_message;
-  setText(appearanceUi.wakeLast,wake.last_message);
+  return {text,alert:alert && wakeNeedsAttention(name,wake),longName:/\s/.test(name) || name.length>12,training:wake.training,
+    button:wake.training?'Gravando… diga o nome 3 vezes':`Gravar “${name}” e ativar escuta`,last:wake.last_message};
+}
+function renderWake() {
+  const view=wakeView();
+  appearanceUi.wakeBox.classList.toggle('appearance-wake-alert',view.alert);
+  setText(appearanceUi.wakeText,view.text);
+  appearanceUi.wakeHint.hidden=!view.longName;
+  appearanceUi.wakeTrain.disabled=view.training;
+  setText(appearanceUi.wakeTrain,view.button);
+  appearanceUi.wakeLast.hidden=!view.last;
+  setText(appearanceUi.wakeLast,view.last);
 }
 function previewAppearance() {
   appearanceUi.tint.disabled=!appearanceUi.tintOn.checked;
@@ -1357,9 +1407,14 @@ function setLayout(next) {
   applyGraphVisibility();updateSelectedContext();applyScenePresentation();
   resize();lastLabels=0;
   if(layout!=='compact')ui.messages.scrollTop=retainedChatScroll.atBottom?ui.messages.scrollHeight:retainedChatScroll.top;
+  // 4A/3A: o balão é só do Compacto; o alfinete só aparece no Painel.
+  if(layout!=='compact')hideBubble({sync:false});
+  renderPin();
   // First invocation comes from an authenticated initial snapshot (or a human
   // navigation click), never an unconditional Central show during native boot.
   syncPresentation();
+  // Configurações: a tela se ajusta ao Painel/Central e fecha no Compacto.
+  settingsUi.onLayout(layout);
 }
 function updateSelectedContext() {
   $('selectedContext').hidden=layout==='central' || !nodeByKey(selectedKey);
@@ -1369,9 +1424,15 @@ function requestLayout(next) {
   if(!Object.hasOwn(LAYOUT_NAMES,next))return;
   setLayout(next);void command('layout',{mode:next});
 }
+// Configurações: a tela web (central_settings.js). "Abrir janela antiga" dentro dela ainda manda 'panel'.
+const settingsUi=createSettings({command,requestLayout,getLayout:()=>layout,openAppearance,wakeView});
+// Com a tela aberta, clicar no modo atual (ou na marca) fecha a tela e fica nesse modo.
+const navigateLayout=mode=>{if(settingsUi.isOpen() && mode===layout){settingsUi.close({keepLayout:true});return;}requestLayout(mode);};
 // Topbar clickability fix is now in central_web.css (.topbar, .top-nav)
-for(const mode of Object.keys(LAYOUT_NAMES))for(const button of [$(`${mode}Top`),$(mode==='compact'?'compactMenuMode':`${mode}Menu`)])button.addEventListener('click',()=>requestLayout(mode));
-for(const id of ['settingsTop','settingsMenu'])$(id).addEventListener('click',()=>{setCompactMenu(false);void command('panel');});
+for(const mode of Object.keys(LAYOUT_NAMES))for(const button of [$(`${mode}Top`),$(mode==='compact'?'compactMenuMode':`${mode}Menu`)])button.addEventListener('click',()=>navigateLayout(mode));
+$('settingsTop').addEventListener('click',()=>settingsUi.open());
+// 8B: do Compacto, a tela abre no Painel e "Voltar ao Compacto" devolve a orbe.
+$('settingsMenu').addEventListener('click',()=>{setCompactMenu(false);requestLayout('panel');settingsUi.open(null,{fromCompact:true});});
 for(const id of ['listenButton','listenMenu'])$(id).addEventListener('click',()=>void command(state.activity.mode==='listening'?'stop':'listen'));
 for(const id of ['stopButton','stopMenu'])$(id).addEventListener('click',()=>void command('stop'));
 $('windowMinimize').addEventListener('click',()=>nativeCall('minimize'));
@@ -1379,6 +1440,75 @@ $('windowMaximize').addEventListener('click',()=>nativeCall('maximizeToggle'));
 $('windowClose').addEventListener('click',()=>nativeCall('close'));
 $('hideMenu').addEventListener('click',()=>{setCompactMenu(false);nativeCall('hide');});
 $('closeCompactMenu').addEventListener('click',()=>setCompactMenu(false,{focus:true}));
+// 3A: alfinete do Painel. Mostra o valor do hud; enquanto o pedido anda, o valor pedido (pendente).
+// Erro ou silêncio do programa: volta ao hud e avisa em #commandNotice.
+const PIN_TIMEOUT_MS=8000;
+function renderPin() {
+  const button=$('panelPinTop'),shown=layout==='panel' && nativeFeature('onTopOption');
+  button.hidden=!shown;
+  const on=pin.pending?pin.pending.value:hud.panel_on_top;
+  button.setAttribute('aria-pressed',String(on));
+  button.dataset.state=pin.pending?'pending':pin.error?'error':'idle';
+  button.setAttribute('aria-busy',String(Boolean(pin.pending)));
+}
+function pinDone(ok,message) {
+  clearTimeout(pin.timer);clearTimeout(pin.errorTimer);
+  pin.pending=null;pin.error=ok?'':message;
+  if(!ok){notice(message);pin.errorTimer=setTimeout(()=>{pin.error='';renderPin();},4000);}
+  renderPin();
+}
+function readPinResult(settings) {
+  const result=settings && typeof settings==='object'?settings.result:null;
+  const sequence=Number.isSafeInteger(result?.sequence)?result.sequence:null;
+  if(pin.seen===undefined){pin.seen=sequence;return;}   // primeiro snapshot: resultado antigo
+  if(sequence===null || sequence===pin.seen)return;
+  pin.seen=sequence;
+  if(pin.pending && result.key==='panel_on_top')pinDone(result.ok===true,plain(result.message) || 'Não consegui mudar o alfinete. Tente de novo.');
+}
+$('panelPinTop').addEventListener('click',async()=>{
+  const value=!(pin.pending?pin.pending.value:hud.panel_on_top);
+  clearTimeout(pin.timer);clearTimeout(pin.errorTimer);
+  const ticket={value};
+  pin.pending=ticket;pin.error='';renderPin();
+  const accepted=await command('settings_set',{key:'panel_on_top',value});
+  if(pin.pending!==ticket)return;   // o resultado já chegou, ou outro clique trocou o pedido
+  if(!accepted){pinDone(false,'O pedido não chegou ao programa. Tente de novo.');return;}
+  // Sem resultado em 8 s: vale o que o hud disser.
+  pin.timer=setTimeout(()=>{if(pin.pending===ticket)pinDone(hud.panel_on_top===value,'O programa não respondeu. Tente de novo.');},PIN_TIMEOUT_MS);
+});
+// 4A: balão do Compacto. Só resposta nova (message_count cresceu depois da carga), do assistente,
+// não falada (spoken === false) e com o menu fechado. Fica 8 s, some ao clicar, e não pega o foco.
+function showBubble(text) {
+  clearTimeout(bubble.timer);
+  const wasVisible=bubble.visible;
+  Object.assign(bubble,{visible:true,text,until:Date.now()+BUBBLE_MS});
+  $('compactBubble').dataset.visible='true';
+  $('compactBubbleText').textContent=text;   // região viva: o texto novo é anunciado
+  document.documentElement.dataset.compactBubble='true';
+  bubble.timer=setTimeout(()=>hideBubble(),BUBBLE_MS);
+  if(!wasVisible)syncPresentation();
+}
+function hideBubble({sync=true}={}) {
+  clearTimeout(bubble.timer);
+  if(!bubble.visible)return;
+  Object.assign(bubble,{visible:false,text:'',until:0});
+  $('compactBubble').dataset.visible='false';
+  $('compactBubbleText').textContent='';
+  document.documentElement.dataset.compactBubble='false';
+  if(sync)syncPresentation();
+}
+function checkBubble() {
+  const count=state.message_count;
+  if(!Number.isSafeInteger(count))return;
+  const previous=bubble.seenCount;
+  bubble.seenCount=count;
+  if(previous===null || count<=previous)return;   // primeiro snapshot (histórico) ou host reiniciado
+  const last=state.messages.at(-1);
+  if(!last || last.spoken!==false || isUserRole(last.role) || layout!=='compact' || compactMenuOpen)return;
+  const text=plain(last.text).replace(/\s+/g,' ').trim();
+  if(text)showBubble(text.length>BUBBLE_MAX_CHARS?`${text.slice(0,BUBBLE_MAX_CHARS-1).trimEnd()}…`:text);
+}
+$('compactBubble').addEventListener('click',()=>hideBubble());
 // ---- Menu do orbe: skills, autoevolução, estudos e especialistas ---------------------
 // Somente exibe estado e envia cliques autenticados; revisão, ativação e aprovação ficam no Tk.
 const HUB_ACTIONS=new Set(['open_skills','open_evolution','open_study','open_specialists','study_start','study_stop','skill_new','skill_scan','skill_enable']);
@@ -1467,28 +1597,55 @@ $('hubMenu').addEventListener('click',event=>{
 });
 // Evita que cliques/rolagem no menu movam a câmera 3D por trás.
 for(const type of ['pointerdown','mousedown','wheel'])$('hubMenu').addEventListener(type,event=>event.stopPropagation());
+// 2A: clique (sem arrasto) fala ou para; com o menu aberto, fecha o menu. Enter/Espaço chegam como clique (detail 0).
+function noteOrbGesture(type) { orbGesture={type,at:Date.now()}; }
+function orbTalk(source) {
+  const busy=ORB_BUSY.has(state.activity.mode);
+  noteOrbGesture(`${source}:${busy?'stop':'listen'}`);
+  void command(busy?'stop':'listen');
+}
+function orbMenu(source) {
+  if(compactMenuOpen)return;   // o mesmo pedido pode chegar duas vezes (tecla e evento contextmenu)
+  noteOrbGesture(source);
+  setCompactMenu(true,{focus:true});
+}
 $('compactOrbButton').addEventListener('click',event=>{
-  if(suppressOrbClick){suppressOrbClick=false;event.preventDefault();return;}
-  setCompactMenu(!compactMenuOpen,{focus:true});
+  // O clique que encerra um arrasto ou um "segurar" não fala.
+  if(event.detail!==0 && performance.now()<orbClickBlockedUntil){event.preventDefault();return;}
+  if(compactMenuOpen){noteOrbGesture('click:close-menu');setCompactMenu(false,{focus:true});return;}
+  orbTalk(event.detail===0?'key':'click');
+});
+// Clique direito, tecla Menu ou Shift+F10: abre o menu (nunca fecha, para o evento repetido não desfazer).
+$('compactOrbButton').addEventListener('contextmenu',event=>{event.preventDefault();orbMenu(event.button===2?'contextmenu':'key-menu');});
+$('compactOrbButton').addEventListener('keydown',event=>{
+  if(event.key==='ContextMenu' || (event.key==='F10' && event.shiftKey)){event.preventDefault();orbMenu('key-menu');}
 });
 // An independent hit target shields the camera orbit listener. Screen deltas
 // remain valid while the native window moves underneath the captured pointer.
 $('compactOrbButton').addEventListener('pointerdown',event=>{
   if(event.button!==0)return;
-  suppressOrbClick=false;orbPointer={id:event.pointerId,startX:event.screenX,startY:event.screenY,lastX:event.screenX,lastY:event.screenY,dragged:false};
+  if(orbPointer)clearTimeout(orbPointer.holdTimer);
+  orbPointer={id:event.pointerId,startX:event.screenX,startY:event.screenY,lastX:event.screenX,lastY:event.screenY,dragged:false,held:false,holdTimer:0};
+  const current=orbPointer;
+  // Segurar 500 ms sem mover mais de 5 px abre o menu.
+  current.holdTimer=setTimeout(()=>{if(orbPointer!==current || current.dragged)return;current.held=true;orbMenu('hold');},ORB_HOLD_MS);
   $('compactOrbButton').setPointerCapture(event.pointerId);
 });
 $('compactOrbButton').addEventListener('pointermove',event=>{
-  if(!orbPointer || orbPointer.id!==event.pointerId || !hasNative('moveBy'))return;
-  if(!orbPointer.dragged && Math.hypot(event.screenX-orbPointer.startX,event.screenY-orbPointer.startY)>5)orbPointer.dragged=true;
-  if(!orbPointer.dragged)return;
+  if(!orbPointer || orbPointer.id!==event.pointerId || orbPointer.held)return;
+  if(!orbPointer.dragged && Math.hypot(event.screenX-orbPointer.startX,event.screenY-orbPointer.startY)>ORB_MOVE_PX){
+    orbPointer.dragged=true;clearTimeout(orbPointer.holdTimer);noteOrbGesture('drag');
+  }
+  if(!orbPointer.dragged || !hasNative('moveBy'))return;
   const dx=Math.round(event.screenX-orbPointer.lastX),dy=Math.round(event.screenY-orbPointer.lastY);
   orbPointer.lastX+=dx;orbPointer.lastY+=dy;
   if(dx || dy)nativeCall('moveBy',{dx,dy});
 });
 function finishOrbPointer(event) {
   if(!orbPointer || orbPointer.id!==event.pointerId)return;
-  suppressOrbClick=orbPointer.dragged;orbPointer=null;
+  clearTimeout(orbPointer.holdTimer);
+  if(orbPointer.dragged || orbPointer.held)orbClickBlockedUntil=performance.now()+400;
+  orbPointer=null;
   if($('compactOrbButton').hasPointerCapture(event.pointerId))$('compactOrbButton').releasePointerCapture(event.pointerId);
 }
 $('compactOrbButton').addEventListener('pointerup',finishOrbPointer);
@@ -1538,7 +1695,7 @@ if(resizeHandlesEl && hasNative('resizeBegin')){
   }
 }
 window.addEventListener('blur',()=>setCompactMenu(false));
-$('brandHome').addEventListener('click',event=>{event.preventDefault();requestLayout('central');});
+$('brandHome').addEventListener('click',event=>{event.preventDefault();navigateLayout('central');});
 $('recenter').addEventListener('click',()=>recenter());
 function updateMotionControl() {
   document.documentElement.dataset.motion=reduced?'reduced':'normal';
@@ -1557,10 +1714,13 @@ function toggleMotion() {
 }
 ui.motionButton.addEventListener('click',toggleMotion);$('motionMenu').addEventListener('click',toggleMotion);
 document.addEventListener('keydown',event=>{
+  // Configurações: com a tela aberta, Esc, "/" e Tab vindos de fora dela ficam com a tela.
+  if(settingsUi.handleDocumentKey(event))return;
   if(event.key==='/' && layout==='central' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){event.preventDefault();ui.search.focus();}
   if(event.key==='Escape') {
     if(hubOpen){event.preventDefault();setHub(false,{focus:true});}
     else if(compactMenuOpen){event.preventDefault();setCompactMenu(false,{focus:true});}
+    else if(bubble.visible && layout==='compact'){event.preventDefault();hideBubble();}
     else if(layout==='central')closeGroupPanel();
   }
   if(event.key==='Tab' && hubOpen){
@@ -2357,6 +2517,8 @@ window.addEventListener('pagehide',event=>{
   if(event.persisted)return;
   if(token) {
     void fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','X-Jarvis-Token':token},body:JSON.stringify({type:'presence',active:false}),cache:'no-store',credentials:'same-origin',keepalive:true}).catch(()=>{});
+    // Configurações: o host para de mandar valores quando a página some com a tela aberta.
+    if(settingsUi.isOpen())void fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','X-Jarvis-Token':token},body:JSON.stringify({type:'settings_view',open:false}),cache:'no-store',credentials:'same-origin',keepalive:true}).catch(()=>{});
   }
   destroyed=true;cancelAnimationFrame(animationFrame);clearTimeout(pollTimer);clearTimeout(draftTimer);clearInterval(clockTimer);clearInterval(presenceTimer);requestController?.abort();resizeObserver.disconnect();
   if(scene)disposeObject(scene);renderer?.dispose();
@@ -2367,7 +2529,7 @@ window.__centralDiagnostics=()=>({
   messages:state.messages.length,mode:currentMode(),inputLevel:state.activity.input_level,outputLevel:state.activity.output_level,connected,selected:selectedKey,
   animationLoops:animationFrame?1:0,renderedFrames,animationTime,renderIntervalMs:reduced?100:32,
   reducedMotion:reduced,motionPreference,motionSaved,systemReducedMotion,layout,layoutSequence,compactMenuOpen,nativeHost,hostLayout:state.layout ?? null,hostLayoutSequence:state.layout_sequence ?? null,
-  nativeFeatures:nativeHost?{moveBy:hasNative('moveBy'),minimize:hasNative('minimize'),hide:hasNative('hide'),show:hasNative('show')}:null,
+  nativeFeatures:nativeHost?{moveBy:hasNative('moveBy'),minimize:hasNative('minimize'),hide:hasNative('hide'),show:hasNative('show'),onTopOption:nativeFeature('onTopOption'),bubble:nativeFeature('bubble')}:null,
   coreRotation:core?{x:core.rotation.x,y:core.rotation.y,z:core.rotation.z}:null,
   wireRotation:coreWire?{x:coreWire.rotation.x,y:coreWire.rotation.y,z:coreWire.rotation.z}:null,
   camera:camera?{x:camera.position.x,y:camera.position.y,z:camera.position.z,distance,pitch,yaw,targetYaw,targetPitch,targetDistance}:null,
@@ -2389,6 +2551,15 @@ window.__centralDiagnostics=()=>({
   },
   relationReceipt:state.relation_result?{sequence:state.relation_result.sequence,ok:state.relation_result.ok,message:plain(state.relation_result.message)}:null,
   relationPending:Boolean(pendingRelation),identity:'orbital-reticle-v1',
+  // Configurações: aberta, seção, linhas, resultados da busca e pedidos em andamento.
+  settingsScreen:settingsUi.diagnostics(),
+  // 11B/3A/4A/2A: o que foi pedido à janela, o alfinete, o balão e o último gesto na orbe.
+  compactHud:{
+    hud:{...hud},presentation:presentationSent?JSON.parse(presentationSent):null,onTopRequested:{...onTopSent},
+    pin:{visible:!$('panelPinTop').hidden,pressed:$('panelPinTop').getAttribute('aria-pressed')==='true',pending:pin.pending?pin.pending.value:null,error:pin.error || null},
+    bubble:{visible:bubble.visible,text:bubble.text.slice(0,80),hidesInMs:bubble.visible?Math.max(0,bubble.until-Date.now()):null,seenCount:bubble.seenCount},
+    orb:{label:$('compactOrbButton').getAttribute('aria-label'),lastGesture:orbGesture.type || null,lastGestureAt:orbGesture.at || null}
+  },
   error:geometryError || lastError || null,
   // System panel data
   systemPanel: ui.systemPanel ? {

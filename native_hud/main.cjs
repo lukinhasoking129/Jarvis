@@ -90,7 +90,7 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
   }
 }
 let win, handshakeTimer, applying = false, hasPresentation = false;
-let presentation = { layout: 'central', menuOpen: false };
+let presentation = { layout: 'central', menuOpen: false, onTop: true, bubble: false };
 let centralBounds = null, floatMemory = null, restoreBounds = null, currentShape = 'rounded';
 // Tamanhos escolhidos pelo usuário (arrastando as alças). Sobrevivem a trocas de modo.
 const userSize = { panel: null, compact: null };
@@ -100,7 +100,7 @@ const MIN_SIZE = { central: { w: 900, h: 620 }, panel: { w: 300, h: 340 }, compa
 const MAX_COMPACT = 480;
 const EDGES = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
 const features = Object.freeze({ nativeHUD: true, transparent: true, alwaysOnTop: true,
-  sameWindow: true, moveBy: true, shape: true, resize: true });
+  sameWindow: true, moveBy: true, shape: true, resize: true, onTopOption: true, bubble: true });
 
 function fail(message) {
   clearTimeout(handshakeTimer);
@@ -131,8 +131,9 @@ function state() {
 }
 function shape() {
   const { width, height } = win.getBounds();
-  const circular = presentation.layout === 'compact' && !presentation.menuOpen;
-  const expanded = presentation.layout === 'compact' && presentation.menuOpen;
+  // Balão e menu aberto são o mesmo recorte (orbe + área acima), só mudam o tamanho.
+  const circular = presentation.layout === 'compact' && !presentation.menuOpen && !presentation.bubble;
+  const expanded = presentation.layout === 'compact' && (presentation.menuOpen || presentation.bubble);
   if (typeof win.setShape === 'function') {
     win.setShape(expanded ? geo.compactMenuShape(width, height) : geo.shapeFor(width, height, circular));
     currentShape = expanded ? 'compact-menu+circle' : circular ? 'circle' : 'rounded';
@@ -145,7 +146,7 @@ function applyZoom() {
   if (!win || win.isDestroyed()) return;
   const wc = win.webContents;
   let zoom = 1;
-  if (presentation.layout === 'compact' && !presentation.menuOpen && compactBase) {
+  if (presentation.layout === 'compact' && !presentation.menuOpen && !presentation.bubble && compactBase) {
     zoom = Math.min(5, Math.max(0.25, win.getBounds().width / compactBase));
   }
   if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom);
@@ -184,12 +185,12 @@ function stopResize() {
   if (!win || win.isDestroyed()) return;
   const b = win.getBounds();
   if (presentation.layout === 'panel') userSize.panel = { w: b.width, h: b.height };
-  else if (presentation.layout === 'compact' && !presentation.menuOpen) userSize.compact = { w: b.width, h: b.height };
+  else if (presentation.layout === 'compact' && !presentation.menuOpen && !presentation.bubble) userSize.compact = { w: b.width, h: b.height };
   remember();
 }
 function startResize(edge) {
   if (!EDGES.has(edge)) throw new Error('Borda inválida');
-  if (!hasPresentation || (presentation.layout === 'compact' && presentation.menuOpen)) return false;
+  if (!hasPresentation || (presentation.layout === 'compact' && (presentation.menuOpen || presentation.bubble))) return false;
   stopResize();
   const start = win.getBounds(), wa = matchingDisplay(start).workArea;
   if (presentation.layout === 'central' && start.width === wa.width && start.height === wa.height) return false; // maximizada
@@ -221,10 +222,12 @@ function present(value, topologyChange = false) {
         bottom: d.workArea.y + d.workArea.height - Math.max(0,
           anchor.workArea.y + anchor.workArea.height - anchor.bottom) };
     }
+    const compact = value.layout === 'compact';
+    presentation = { layout: value.layout, menuOpen: compact && value.menuOpen,
+      onTop: value.onTop !== false, bubble: compact && !value.menuOpen && value.bubble === true };
     const bounds = value.layout === 'central' ? geo.centerBounds(d.workArea, centralBounds)
-      : geo.floatingBounds(value.layout, value.menuOpen, d.workArea, anchor);
-    presentation = { layout: value.layout, menuOpen: value.layout === 'compact' && value.menuOpen };
-    if (value.layout === 'compact' && !presentation.menuOpen) {
+      : geo.floatingBounds(value.layout, presentation.menuOpen, d.workArea, anchor, presentation.bubble);
+    if (compact && !presentation.menuOpen && !presentation.bubble) {
       if (!compactBase) compactBase = bounds.width;           // tamanho padrão = zoom 1
       const u = userSize.compact;
       if (u) { bounds.x = bounds.x + bounds.width - u.w; bounds.y = bounds.y + bounds.height - u.h;
@@ -237,7 +240,8 @@ function present(value, topologyChange = false) {
     if (value.layout !== 'central') Object.assign(bounds, geo.clampBounds(bounds, d.workArea));
     win.setResizable(value.layout === 'central');
     win.setMaximizable(value.layout === 'central');
-    win.setAlwaysOnTop(value.layout !== 'central', 'floating');
+    // A Central nunca fica no topo, mesmo com onTop true.
+    win.setAlwaysOnTop(value.layout !== 'central' && presentation.onTop, 'floating');
     win.setSkipTaskbar(value.layout !== 'central');
     win.setBounds(bounds, false);
     shape();
@@ -291,7 +295,7 @@ if (target) app.whenReady().then(() => {
     transparent: true, backgroundColor: '#00000000', autoHideMenuBar: true,
     hasShadow: false, icon: path.join(app.getAppPath(), 'icon.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), session: ses,
-      sandbox: false, contextIsolation: true, nodeIntegration: false, webSecurity: true,
+      sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
       allowRunningInsecureContent: false, webviewTag: false, navigateOnDragDrop: false,
       spellcheck: false, devTools: app.commandLine.hasSwitch('remote-debugging-port') } });
   console.log('[HUD] BrowserWindow created:', win ? 'yes' : 'no');
@@ -364,6 +368,11 @@ if (target) app.whenReady().then(() => {
   win.on('closed', () => { stopResize(); win = null; });
   for (const name of ['display-added', 'display-removed', 'display-metrics-changed'])
     screen.on(name, () => { if (win && hasPresentation) present(presentation, true); });
+  // Vigia do dono: se o processo que abriu o HUD sumir, o HUD fecha junto.
+  // EPERM = o processo existe mas é de outro usuário, então conta como vivo.
+  if (ownerPid !== null) ownerTimer = setInterval(() => {
+    try { process.kill(ownerPid, 0); } catch (e) { if (e && e.code === 'EPERM') return; app.quit(); }
+  }, 1000);
   handshakeTimer = setTimeout(() => fail('A página não confirmou o contrato nativo do HUD. Atualize os fontes da Central antes de abrir o Painel.'), 20000);
   console.log('[HUD] Calling loadURL:', target.origin);
   win.loadURL(target.raw).catch((err) => {

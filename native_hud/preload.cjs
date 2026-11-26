@@ -5,7 +5,7 @@ const call = (action, value) => ipcRenderer.invoke('jarvis-window', action, valu
 contextBridge.exposeInMainWorld('jarvisWindow', Object.freeze({
   apiVersion: 1,
   features: Object.freeze({ nativeHUD: true, transparent: true, alwaysOnTop: true,
-    sameWindow: true, moveBy: true, shape: true, resize: true }),
+    sameWindow: true, moveBy: true, shape: true, resize: true, onTopOption: true, bubble: true }),
   setPresentation: value => call('setPresentation', value),
   minimize: () => call('minimize'),
   maximizeToggle: () => call('maximizeToggle'),

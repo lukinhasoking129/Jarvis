@@ -109,6 +109,23 @@ def _settings_block(app):
                            'message': 'Configurações indisponíveis no momento.'}}
 
 
+def _on_top(app, name):
+    """Uma janela 'sempre acima': só um False de verdade desliga; ausência ou erro vale ligado."""
+    var = getattr(app, name, None)
+    if var is None:
+        return True
+    try:
+        return var.get() is not False
+    except Exception:
+        return True
+
+
+def _hud_block(app):
+    """Bloco 'hud' do snapshot: o que a janela web deve manter acima das outras."""
+    return {'panel_on_top': _on_top(app, 'panel_on_top'),
+            'compact_on_top': _on_top(app, 'compact_on_top')}
+
+
 def _clip(value, byte_limit):
     return str(value).encode('utf-8', errors='replace')[:byte_limit].decode('utf-8', errors='ignore')
 
@@ -148,6 +165,25 @@ def _wake_state(app):
             'last_message': str(getattr(app, '_wake_last_message', '') or '')}
 
 
+def _will_speak(app):
+    """Sinal 'falada' de uma resposta do assistente.
+
+    A rota de texto fala logo depois do append (assistente.py:2722-2745), então o sinal
+    segue speak_enabled. A voz ao vivo e o pipeline local sempre falam. Qualquer erro
+    ou atributo ausente conta como não falada.
+    """
+    try:
+        if getattr(app, 'live_active', False) is True:
+            return True
+        if getattr(app, '_pipeline_running', False) is True:
+            return True
+        if getattr(app, 'force_speech', False) is True:
+            return True
+        return app.speak_enabled.get() is True
+    except Exception:
+        return False
+
+
 def remember(app, role, text):
     messages = getattr(app, '_central_messages', None)
     if messages is not None:
@@ -157,8 +193,11 @@ def remember(app, role, text):
         normalized = ('user' if _is_user_label(label, app) else
                       'assistant' if appearance.is_assistant_label(
                           label, getattr(app, '_central_appearance', appearance.DEFAULT)['name']) else label)
-        messages.append({'role': _clip(normalized, 80), 'text': clipped,
-                         'truncated': clipped != str(text)})
+        entry = {'role': _clip(normalized, 80), 'text': clipped,
+                 'truncated': clipped != str(text)}
+        if normalized == 'assistant':
+            entry['spoken'] = _will_speak(app)
+        messages.append(entry)
 
 
 def _value(app, name, default=''):
@@ -527,6 +566,7 @@ def snapshot(app):
     result['hub'] = hub_snapshot(app)
     result['wake'] = _wake_state(app)
     result['settings'] = _settings_block(app)
+    result['hud'] = _hud_block(app)
     result['draft_push'] = getattr(app, '_central_draft_push', 0)
     
     # Bound encoded JSON, including escaped control characters/multi-byte text.

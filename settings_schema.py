@@ -143,6 +143,10 @@ OPTIONS: tuple = (
            "audio.json", "agora", handler="app", attr="notifications_enabled"),
     Option("always_on_top", "sistema", "bool", "Manter a janela antiga acima das outras",
            "audio.json", "agora", handler="app", attr="always_on_top", effect=True),
+    Option("panel_on_top", "sistema", "bool", "Manter o Painel acima das outras janelas",
+           "audio.json", "agora", handler="app", attr="panel_on_top"),
+    Option("compact_on_top", "sistema", "bool", "Manter o Compacto acima das outras janelas",
+           "audio.json", "agora", handler="app", attr="compact_on_top"),
     Option("startup_enabled", "sistema", "bool", "Iniciar junto com o Windows",
            "startup", "agora", handler="startup"),
 )

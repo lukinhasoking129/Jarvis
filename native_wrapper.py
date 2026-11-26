@@ -173,6 +173,8 @@ def _launch_custom(url: str):
     for name in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH'):
         env.pop(name, None)
     env['JARVIS_HUD_URL'] = url
+    # O Python que abre a Central é o dono: quando ele sair, o HUD fecha junto.
+    env['JARVIS_HUD_OWNER_PID'] = str(os.getpid())
     hud_name = _assistant_name_for_hud()
     if hud_name:
         env['JARVIS_HUD_NAME'] = hud_name
@@ -212,7 +214,8 @@ def _launch_sea(url: str) -> subprocess.Popen:
     except (OSError, ValueError) as exc:
         raise NativeHUDUnavailable('Não foi possível gravar targetUrl no nativefier.json.') from None
     env = os.environ.copy()
-    for name in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'JARVIS_HUD_URL', 'JARVIS_HUD_NAME'):
+    for name in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'JARVIS_HUD_URL', 'JARVIS_HUD_NAME',
+                 'JARVIS_HUD_OWNER_PID'):
         env.pop(name, None)
     cmd = ['cmd.exe', '/c', 'start', '/wait', '', str(NATIVEFIER_EXE)]
     process = subprocess.Popen(
