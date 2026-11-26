@@ -1,10 +1,13 @@
 """Sensor backoff and NVML lifecycle for SystemMetrics (mocks only, no hardware, no sleeping)."""
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import system_metrics
-from system_metrics import SystemMetrics
+from system_metrics import SystemMetrics, load_location, save_location
 
 
 class FakeClock:
@@ -197,6 +200,43 @@ class LhmBackoffTests(SensorTestCase):
         self.advance(1)
         self.metrics._collect_temps()
         self.assertEqual(wmi_mock.WMI.call_count, attempts * 2, 'retry at 30 s')
+
+
+class LocationConfigTests(unittest.TestCase):
+    """Cidade do config.json: sempre em $TEMP, nunca no ~/.jarvis real."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / 'config.json'
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_salvar_mantem_as_outras_chaves(self):
+        self.path.write_text(json.dumps({'outra': 7, 'local_name': 'A', 'latitude': 1, 'longitude': 2}),
+                             encoding='utf-8')
+        save_location('Campinas, SP, Brasil', -22.9, -47.06, self.path)
+        salvo = json.loads(self.path.read_text(encoding='utf-8'))
+        self.assertEqual(salvo, {'outra': 7, 'local_name': 'Campinas, SP, Brasil',
+                                 'latitude': -22.9, 'longitude': -47.06})
+        self.assertEqual(load_location(self.path),
+                         {'local_name': 'Campinas, SP, Brasil', 'latitude': -22.9, 'longitude': -47.06})
+
+    def test_cria_a_pasta_e_nao_deixa_temporario(self):
+        path = Path(self._tmp.name) / 'nova' / 'config.json'
+        save_location('Recife', -8.05, -34.9, path)
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ['config.json'])
+
+    def test_json_invalido_nao_e_sobrescrito(self):
+        self.path.write_text('{ruim', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            save_location('Recife', -8.05, -34.9, self.path)
+        self.assertEqual(self.path.read_text(encoding='utf-8'), '{ruim')
+
+    def test_sem_arquivo_ou_json_invalido_o_load_devolve_none(self):
+        self.assertIsNone(load_location(self.path))
+        self.path.write_text('[1, 2]', encoding='utf-8')
+        self.assertIsNone(load_location(self.path))
 
 
 if __name__ == '__main__':

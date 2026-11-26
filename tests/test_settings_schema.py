@@ -78,9 +78,9 @@ TEXTO_LOCAL_WAKE = ("Ligar a ativação pela voz? O microfone fica ouvindo o tem
 
 class CoherenceTests(unittest.TestCase):
     def test_counts(self):
-        self.assertEqual(len(s.OPTIONS), 27)
+        self.assertEqual(len(s.OPTIONS), 28)
         self.assertEqual(len(s.GROUPS), 6)
-        self.assertEqual(len(s.ACTIONS), 14)
+        self.assertEqual(len(s.ACTIONS), 18)
 
     def test_every_option_has_valid_enums_and_label(self):
         for o in s.OPTIONS:
@@ -165,10 +165,12 @@ class CoherenceTests(unittest.TestCase):
             "pipeline_test", "pick_credentials", "google_connect", "google_disconnect",
             "devices_refresh", "mic_test", "voice_test", "pick_knowledge_root", "reindex",
             "remove_knowledge_root", "continuity_restore", "continuity_delete",
-            "pick_file_root", "open_data_folder"})
+            "pick_file_root", "open_data_folder", "personality_reset", "weather_city_search",
+            "weather_city_choose", "test_search"})
         com_id = {k for k, (_, leva_id) in s.ACTIONS.items() if leva_id}
-        self.assertEqual(com_id, {"remove_knowledge_root", "continuity_restore",
-                                  "continuity_delete"})
+        self.assertEqual(com_id, {"google_connect", "remove_knowledge_root", "continuity_restore",
+                                  "continuity_delete", "weather_city_search",
+                                  "weather_city_choose", "test_search"})
         for nome, (secao, _) in s.ACTIONS.items():
             with self.subTest(action=nome):
                 self.assertIn(secao, s.SECTIONS)

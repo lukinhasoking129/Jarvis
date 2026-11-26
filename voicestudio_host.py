@@ -87,7 +87,8 @@ def remote_speech(app, *, force=False):
         from selected_speech import SelectedSpeech
         worker = SelectedSpeech(app.events, app.voicestudio_config,
                                 getattr(app, 'output_preference', None),
-                                signals=getattr(app, '_central_signals', None))
+                                signals=getattr(app, '_central_signals', None),
+                                gain=lambda: getattr(app, 'voice_volume', 1.0))
         app._selected_speech = worker
     return worker
 

@@ -388,7 +388,7 @@ class CentralWebHostTests(unittest.TestCase):
             errors = []
             stop = threading.Event()
 
-            def playback(wav, device, event, *, on_started, on_level):
+            def playback(wav, device, event, *, on_started, on_level, gain=1.0):
                 self.assertNotEqual(threading.get_ident(), owner)
                 self.assertEqual(wav, b'synthetic-wave-not-decoded')
                 self.assertIs(event, stop)

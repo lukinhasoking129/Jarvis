@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import math
+import numbers
 import wave
 from collections.abc import Mapping
 
@@ -174,7 +175,18 @@ def _notify_level(on_level, level):
             pass
 
 
-def play_wav(wavbytes, preference, stop_event, *, sd=None, on_started=None, on_level=None):
+def _apply_gain(pcm, gain):
+    """Scale float PCM by a volume in 0..1; invalid input is 1.0, out-of-range clamps."""
+    if isinstance(gain, bool) or not isinstance(gain, numbers.Real) or not math.isfinite(gain):
+        gain = 1.0
+    gain = min(1.0, max(0.0, float(gain)))
+    if gain == 1.0:
+        return pcm
+    import numpy as np
+    return np.clip(pcm * gain, -1.0, 1.0).astype("float32")
+
+
+def play_wav(wavbytes, preference, stop_event, *, sd=None, on_started=None, on_level=None, gain=1.0):
     """Play WAV; report submitted PCM RMS * 6 in [0, 1], then always reset.
 
     Positive levels follow successful writes only, not decoding or stream startup.
@@ -183,12 +195,12 @@ def play_wav(wavbytes, preference, stop_event, *, sd=None, on_started=None, on_l
     """
     try:
         return _play_wav(wavbytes, preference, stop_event, sd=sd,
-                         on_started=on_started, on_level=on_level)
+                         on_started=on_started, on_level=on_level, gain=gain)
     finally:
         _notify_level(on_level, 0.0)
 
 
-def _play_wav(wavbytes, preference, stop_event, *, sd=None, on_started=None, on_level=None):
+def _play_wav(wavbytes, preference, stop_event, *, sd=None, on_started=None, on_level=None, gain=1.0):
     """Play bounded PCM16 WAV to the selected output, returning digital metrics.
 
     Blocking, intended for a worker thread. Cancellation is cooperative between
@@ -197,6 +209,7 @@ def _play_wav(wavbytes, preference, stop_event, *, sd=None, on_started=None, on_
     """
     pcm, source_rate = _decode_wav(wavbytes)
     source_rms = _rms(pcm)
+    pcm = _apply_gain(pcm, gain)
     receipt = {"measurement_scope": "digital PCM only; physical audibility not measured",
                "source_samplerate": source_rate, "source_channels": pcm.shape[1],
                "source_frames": len(pcm), "source_duration_seconds": len(pcm) / source_rate,
@@ -301,3 +314,42 @@ def preview_output(preference, *, confirmed=False, stop_event=None, sd=None):
         writer.setframerate(rate)
         writer.writeframes((signal * 32767).astype("<i2").tobytes())
     return play_wav(buffer.getvalue(), preference, stop_event, sd=sd)
+
+
+def measure_input_level(device, seconds=3.0, stop_event=None, *, sd=None):
+    """Peak 0..1 of a short mic read (<=5 s); opens and closes one input stream.
+
+    device is a PortAudio index for this session (None = current default). Nothing
+    is saved or recorded; the stream is closed before returning.
+    """
+    if device is not None and (type(device) is not int or device < 0):
+        raise DeviceAudioError("Microfone inválido para medição.")
+    if isinstance(seconds, bool) or not isinstance(seconds, numbers.Real) or not math.isfinite(seconds) or seconds <= 0:
+        raise DeviceAudioError("Duração de medição inválida.")
+    import numpy as np
+    seconds = min(float(seconds), 5.0)
+    sd = _backend(sd)
+    try:
+        stream = sd.InputStream(device=device, channels=1, dtype="float32")
+    except Exception:
+        raise DeviceAudioError("Não foi possível abrir o microfone escolhido; nenhum outro foi usado.") from None
+    peak = 0.0
+    try:
+        stream.start()
+        wanted = int(stream.samplerate * seconds)
+        block = max(1, int(stream.samplerate * 0.05))
+        read = 0
+        while read < wanted and not _cancelled(stop_event):
+            count = min(block, wanted - read)
+            data, _overflow = stream.read(count)
+            if len(data):
+                peak = max(peak, float(np.max(np.abs(data))))
+            read += count
+    except Exception:
+        raise DeviceAudioError("Falha ao ler o microfone escolhido.") from None
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            raise DeviceAudioError("Falha ao encerrar a entrada de áudio escolhida.") from None
+    return min(1.0, peak)

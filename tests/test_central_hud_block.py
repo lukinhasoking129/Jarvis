@@ -1,22 +1,27 @@
-"""Bloco 'hud' e sinal 'spoken' do snapshot da Central (central_web_host.py).
+"""Blocos 'hud' e 'conversation', nomes dos dispositivos, sinal 'spoken' e o comando
+conversation_mode do host da Central (central_web_host.py).
 
-Sem Tk: o app é um SimpleNamespace com uma Var simples (get()).
+Sem Tk: o app é um SimpleNamespace com uma Var simples (get/set).
 """
 import collections
 import types
 import unittest
+from unittest import mock
 
 import central_web_host as bridge
 
 
 class Var:
-    """Imita tk.BooleanVar: só get()."""
+    """Imita tk.BooleanVar/StringVar: get() e set()."""
 
     def __init__(self, value):
         self._value = value
 
     def get(self):
         return self._value
+
+    def set(self, value):
+        self._value = value
 
 
 class Quebrada:
@@ -96,6 +101,83 @@ class SpokenSignalTests(unittest.TestCase):
         bridge.remember(app, 'Você', "olá")
         self.assertEqual(app._central_messages[-1]['role'], 'user')
         self.assertNotIn('spoken', app._central_messages[-1])
+
+
+class DeviceNameTests(unittest.TestCase):
+    def test_nome_salvo_vai_para_o_medidor(self):
+        app = types.SimpleNamespace(audio_preference={'name': 'Microfone USB', 'hostapi': 'WASAPI'})
+        self.assertEqual(bridge._device_name(app, 'audio_preference'), 'Microfone USB')
+
+    def test_sem_preferencia_ou_forma_estranha_vira_padrao(self):
+        for value in (None, 'Microfone', {'hostapi': 'MME'}, {'name': 3}, ['x']):
+            with self.subTest(value=value):
+                app = types.SimpleNamespace(output_preference=value)
+                self.assertEqual(bridge._device_name(app, 'output_preference'), '')
+        self.assertEqual(bridge._device_name(types.SimpleNamespace(), 'output_preference'), '')
+
+    def test_nome_longo_e_cortado(self):
+        app = types.SimpleNamespace(audio_preference={'name': 'é' * 200, 'hostapi': 'MME'})
+        self.assertLessEqual(len(bridge._device_name(app, 'audio_preference').encode('utf-8')), 120)
+
+
+class ConversationModeTests(unittest.TestCase):
+    """Troca do modo na barra da conversa (P11, decisão 5A): só nesta sessão, nada em disco."""
+
+    def setUp(self):
+        from assistente import conversation_mode_label
+        self.label = conversation_mode_label
+        patcher = mock.patch.object(bridge, 'snapshot', return_value={'ok': 1})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make(self, mode='economico', **flags):
+        return types.SimpleNamespace(conversation_mode=Var(self.label(mode)), status=Var(''),
+                                     default_conversation_mode='economico',
+                                     save_audio_preferences=mock.Mock(), _central_server=mock.Mock(),
+                                     **flags)
+
+    def test_bloco_traz_o_id_do_modo_atual(self):
+        for mode in ('economico', 'ao_vivo', 'local'):
+            with self.subTest(mode=mode):
+                self.assertEqual(bridge._conversation_block(self.make(mode)), {'mode': mode, 'active': False})
+
+    def test_bloco_marca_conversa_ativa(self):
+        self.assertEqual(bridge._conversation_block(self.make('local', busy=True)), {'mode': 'local', 'active': True})
+
+    def test_bloco_sem_modo_conhecido(self):
+        app = self.make()
+        app.conversation_mode = Var('outro rótulo')
+        self.assertEqual(bridge._conversation_block(app)['mode'], None)
+        self.assertEqual(bridge._conversation_block(types.SimpleNamespace())['mode'], None)
+        app.conversation_mode = Quebrada()
+        self.assertEqual(bridge._conversation_block(app)['mode'], None)
+
+    def test_troca_sem_conversa_muda_so_a_sessao(self):
+        app = self.make('economico')
+        bridge._command(app, {'type': 'conversation_mode', 'mode': 'ao_vivo'})
+        self.assertEqual(app.conversation_mode.get(), self.label('ao_vivo'))
+        self.assertEqual(app.default_conversation_mode, 'economico')
+        app.save_audio_preferences.assert_not_called()
+        app._central_server.publish.assert_called_once_with({'ok': 1})
+
+    def test_troca_com_conversa_ativa_e_recusada(self):
+        for flag in ('busy', 'live_active', 'recording', 'request_inflight', '_pipeline_running'):
+            with self.subTest(flag=flag):
+                app = self.make('economico', **{flag: True})
+                bridge._command(app, {'type': 'conversation_mode', 'mode': 'local'})
+                self.assertEqual(app.conversation_mode.get(), self.label('economico'))
+                self.assertEqual(app.status.get(), 'Encerre a conversa antes de trocar o modo.')
+                app._central_server.publish.assert_called_once_with({'ok': 1})
+
+    def test_pipeline_ainda_vivo_tambem_recusa(self):
+        app = self.make('economico', pipeline_thread=types.SimpleNamespace(is_alive=lambda: True))
+        bridge._command(app, {'type': 'conversation_mode', 'mode': 'local'})
+        self.assertEqual(app.conversation_mode.get(), self.label('economico'))
+
+
+class HubStudyTests(unittest.TestCase):
+    def test_configurar_estudo_nao_abre_mais_a_janela_tk(self):
+        self.assertNotIn('open_study', bridge._HUB_OPEN)
 
 
 if __name__ == '__main__':

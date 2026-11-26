@@ -68,14 +68,18 @@ class SettingsCommandTests(unittest.TestCase):
 
     def test_settings_action_passes_id_none_when_missing(self):
         host_fn = self.run_with_host("run_action", {"type": "settings_action", "action": "a"})
-        host_fn.assert_called_once_with(self.app, "a", None)
+        host_fn.assert_called_once_with(self.app, "a", None, False)
         self.server.publish.assert_called_once_with({"ok": 1})
 
     def test_settings_action_passes_id_when_present(self):
         host_fn = self.run_with_host("run_action", {"type": "settings_action", "action": "a",
                                                     "id": "x"})
-        host_fn.assert_called_once_with(self.app, "a", "x")
+        host_fn.assert_called_once_with(self.app, "a", "x", False)
         self.server.publish.assert_called_once_with({"ok": 1})
+
+        host_fn = self.run_with_host("run_action", {"type": "settings_action", "action": "a",
+                                                    "id": "x", "confirmed": True})
+        host_fn.assert_called_once_with(self.app, "a", "x", True)
 
     def test_commands_run_without_server(self):
         self.app._central_server = None

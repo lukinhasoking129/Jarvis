@@ -1,0 +1,287 @@
+"""Testes da seção Conexões e contas (settings_conexoes), com app falso e sem Tk.
+
+Gravações só vão para uma pasta temporária (assistente.DATA_DIR), nunca para data/.
+A chave e o caminho do JSON são valores falsos: o teste confere que nunca aparecem em saída.
+"""
+import json
+import os
+import pathlib
+import tempfile
+import time
+import types
+import unittest
+from unittest import mock
+
+import assistente
+import settings_conexoes
+import settings_host
+from providers import Connection
+
+FAKE_KEY = "AIzaFAKEKEYTESTE0123456789abcdefghij"
+FAKE_PATH = r"C:\contas\FAKE-caminho-credencial-teste.json"
+
+
+class FakeService:
+    def __init__(self, busy=False, connected=True, write=()):
+        self.busy = busy
+        self.connected = connected
+        self.write = list(write)
+        self.connect_calls = []
+        self.disconnected = 0
+
+    def status(self):
+        return {"connected": self.connected, "busy": self.busy, "write_scopes": self.write,
+                "configured": self.connected, "token_storage": "windows-dpapi"}
+
+    def connect(self, path, scopes=None, *, write_scopes=None):
+        self.connect_calls.append((path, write_scopes))
+        return {"connected": True}
+
+    def disconnect(self):
+        self.disconnected += 1
+        return {"connected": False, "remote_revoked": False}
+
+
+class FakeApp:
+    def __init__(self, connection=None, service=None):
+        self.connection = connection or Connection(mode="gemini", api_key=FAKE_KEY)
+        self.busy = False
+        self.personal_connectors = service
+        self.labels = 0
+
+    def update_connection_label(self):
+        self.labels += 1
+
+
+def wait_idle(app, limit=5.0):
+    """Espera a thread do consentimento terminar (o teste é que sabe quando)."""
+    deadline = time.time() + limit
+    while app._connector_operation["busy"] and time.time() < deadline:
+        time.sleep(0.01)
+    return not app._connector_operation["busy"]
+
+
+class ConnectionGroupTests(unittest.TestCase):
+    def test_read_nunca_traz_chave_nem_caminho(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY, credentials_path=FAKE_PATH))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GEMINI_API_KEY", None)
+            read = settings_conexoes.GROUPS["connection"][0](app)
+        self.assertEqual(read["api_key_set"], True)
+        self.assertEqual(read["api_key_origin"], "sessao")
+        self.assertNotIn("api_key", read)
+        self.assertNotIn(FAKE_KEY, repr(read))
+        self.assertNotIn(FAKE_PATH, repr(read))
+
+    def test_origem_ambiente_quando_bate_com_a_variavel(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": FAKE_KEY}):
+            read = settings_conexoes.GROUPS["connection"][0](app)
+        self.assertEqual(read["api_key_origin"], "ambiente")
+
+    def test_sem_chave_diz_ausente(self):
+        app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"))
+        read = settings_conexoes.GROUPS["connection"][0](app)
+        self.assertFalse(read["api_key_set"])
+        self.assertEqual(read["api_key_origin"], "ausente")
+
+    def test_snapshot_nunca_traz_chave_nem_caminho(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY, credentials_path=FAKE_PATH),
+                      FakeService(write=("calendar",)))
+        app.personal_connectors.status = lambda: {"connected": True, "busy": False,
+                                                    "write_scopes": ["calendar"]}
+        snap = settings_conexoes.snapshot(app)
+        self.assertEqual(snap["google"]["write"], "Agenda")
+        self.assertNotIn(FAKE_KEY, repr(snap))
+        self.assertNotIn(FAKE_PATH, repr(snap))
+        self.assertNotIn("FAKE-caminho", repr(snap))
+
+    def test_snapshot_da_tela_inteira_sem_chave_nem_caminho(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY, credentials_path=FAKE_PATH),
+                      FakeService())
+        settings_host.view(app, True, "conexoes")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GEMINI_API_KEY", None)
+            snap = settings_host.snapshot(app)
+        self.assertNotIn(FAKE_KEY, repr(snap))
+        self.assertNotIn(FAKE_PATH, repr(snap))
+        self.assertIn("connection", snap["groups"])
+
+    def test_apply_grava_como_o_tk_e_sem_chave_no_disco(self):
+        app = FakeApp(Connection(mode="vertex", project="antigo-projeto-1"), FakeService())
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            result = settings_host.apply_group(app, "connection", {
+                "mode": "gemini", "api_key": FAKE_KEY}, False)
+            self.assertTrue(result["ok"], result)
+            gravado = (pathlib.Path(tmp) / "conexao.json").read_text(encoding="utf-8")
+        self.assertEqual(json.loads(gravado), {"mode": "gemini", "project": "", "auth_mode": "adc",
+                                               "credentials_path": ""})
+        self.assertNotIn(FAKE_KEY, gravado)
+        self.assertEqual(app.connection.mode, "gemini")
+        self.assertEqual(app.connection.api_key, FAKE_KEY)
+        self.assertEqual(app.labels, 1)
+
+    def test_apply_vertex_sem_projeto_recusa_com_mensagem(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
+        result = settings_host.apply_group(app, "connection", {"mode": "vertex", "project": ""}, False)
+        self.assertFalse(result["ok"])
+        self.assertIn("ID do projeto", result["message"])
+
+    def test_apply_recusa_com_conversa_ativa(self):
+        app = FakeApp()
+        app.busy = True
+        result = settings_host.apply_group(app, "connection", {"mode": "gemini"}, False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "Encerre a conversa antes de mudar esta opção.")
+
+
+class SaveFunctionTests(unittest.TestCase):
+    def test_funcao_extraida_grava_o_mesmo_json_do_tk(self):
+        conexao = Connection(mode="gemini", project="", auth_mode="adc", api_key=FAKE_KEY)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            assistente.save_connection_preferences(conexao)
+            gravado = (pathlib.Path(tmp) / "conexao.json").read_text(encoding="utf-8")
+        # Mesmo formato do Tk antes da extração: quatro chaves, indent=2, ensure_ascii=False.
+        esperado = json.dumps({"mode": "gemini", "project": "", "auth_mode": "adc",
+                               "credentials_path": ""}, ensure_ascii=False, indent=2)
+        self.assertEqual(gravado, esperado)
+        self.assertNotIn(FAKE_KEY, gravado)
+
+
+class PickCredentialsTests(unittest.TestCase):
+    def test_guarda_caminho_no_app_e_nao_devolve_caminho(self):
+        app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"))
+        with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH):
+            result = settings_host.run_action(app, "pick_credentials", None, False)
+        self.assertTrue(result["ok"], result)
+        self.assertNotIn(FAKE_PATH, result["message"])
+        self.assertEqual(app._settings_credentials_path, FAKE_PATH)
+
+    def test_cancelar_nao_guarda_nada(self):
+        app = FakeApp()
+        with mock.patch("settings_pickers.ask_open_file", return_value=""):
+            result = settings_host.run_action(app, "pick_credentials", None, False)
+        self.assertEqual(result["message"], "Nenhum arquivo escolhido.")
+        self.assertFalse(hasattr(app, "_settings_credentials_path"))
+
+    def test_recusa_com_conversa_ativa(self):
+        app = FakeApp()
+        app.busy = True
+        with mock.patch("settings_pickers.ask_open_file") as picker:
+            result = settings_host.run_action(app, "pick_credentials", None, False)
+        self.assertFalse(result["ok"])
+        picker.assert_not_called()
+
+    def test_caminho_escolhido_vai_para_o_arquivo_na_hora_de_salvar(self):
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as handle:
+            handle.write(b"{}")
+            caminho = handle.name
+        try:
+            app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+                app._settings_credentials_path = caminho
+                result = settings_host.apply_group(app, "connection", {
+                    "mode": "vertex", "project": "meu-projeto-123", "auth_mode": "service_account"}, False)
+                self.assertTrue(result["ok"], result)
+                gravado = json.loads((pathlib.Path(tmp) / "conexao.json").read_text(encoding="utf-8"))
+            self.assertEqual(gravado["credentials_path"], caminho)
+            self.assertEqual(app.connection.credentials_path, caminho)
+            self.assertEqual(app._settings_credentials_path, "")
+            self.assertNotIn(caminho, repr(result))
+        finally:
+            os.unlink(caminho)
+
+
+class GoogleActionTests(unittest.TestCase):
+    def test_id_invalido_recusa(self):
+        app = FakeApp(service=FakeService())
+        result = settings_host.run_action(app, "google_connect", "tudo", True)
+        self.assertFalse(result["ok"])
+        self.assertIn("Escolha as permissões", result["message"])
+        with self.assertRaises(ValueError):
+            settings_conexoes.ACTIONS["google_connect"][0](app, "outro", True)
+
+    def test_sem_confirmacao_pede_com_o_texto_do_tk(self):
+        app = FakeApp(service=FakeService())
+        with mock.patch("settings_pickers.ask_open_file") as picker:
+            result = settings_host.run_action(app, "google_connect", "leitura", False)
+        self.assertTrue(result["needs_confirmation"])
+        self.assertIn("Somente leitura", result["message"])
+        picker.assert_not_called()
+
+    def test_com_confirmacao_abre_seletor_e_thread_com_mesmo_consentimento_do_tk(self):
+        service = FakeService()
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH):
+            result = settings_host.run_action(app, "google_connect", "agenda", True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["message"], "Aguardando o consentimento no navegador.")
+        self.assertTrue(wait_idle(app))
+        # Mesmo que o Tk faz: com escrita, write_scopes=[...]; sem escrita, só o caminho.
+        self.assertEqual(service.connect_calls, [(FAKE_PATH, ["calendar"])])
+        self.assertEqual(app._connector_operation["last"], "Conta autorizada. Cada leitura e alteração continua exigindo confirmação.")
+        self.assertNotIn(FAKE_PATH, repr(app._settings_google))
+
+    def test_leitura_chama_connect_sem_escritas(self):
+        service = FakeService()
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH):
+            settings_host.run_action(app, "google_connect", "leitura", True)
+        self.assertTrue(wait_idle(app))
+        self.assertEqual(service.connect_calls, [(FAKE_PATH, None)])
+
+    def test_recusa_com_conversa_ativa(self):
+        service = FakeService()
+        app = FakeApp(service=service)
+        app.busy = True
+        with mock.patch("settings_pickers.ask_open_file") as picker:
+            result = settings_host.run_action(app, "google_connect", "leitura", True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "Encerre a conversa atual antes de conectar a conta Google.")
+        picker.assert_not_called()
+
+    def test_recusa_com_operacao_em_andamento(self):
+        app = FakeApp(service=FakeService(busy=True))
+        result = settings_host.run_action(app, "google_connect", "leitura", True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "Já há uma operação Google em andamento.")
+
+    def test_cancelar_seletor_nao_inicia_nada(self):
+        service = FakeService()
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=""):
+            result = settings_host.run_action(app, "google_connect", "leitura", True)
+        self.assertEqual(result["message"], "Nenhum arquivo escolhido.")
+        self.assertEqual(service.connect_calls, [])
+        self.assertFalse(app._connector_operation["busy"])
+
+    def test_desconectar_pede_confirmacao_e_depois_apaga(self):
+        service = FakeService(connected=True)
+        app = FakeApp(service=service)
+        result = settings_host.run_action(app, "google_disconnect", None, False)
+        self.assertTrue(result["needs_confirmation"])
+        self.assertEqual(result["message"],
+                         "Apagar o token local? A permissão na conta Google continua até você revogar lá.")
+        self.assertEqual(service.disconnected, 0)
+        result = settings_host.run_action(app, "google_disconnect", None, True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(service.disconnected, 1)
+
+    def test_desconectar_recusa_com_operacao_em_andamento(self):
+        service = FakeService(busy=True)
+        app = FakeApp(service=service)
+        result = settings_host.run_action(app, "google_disconnect", None, True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(service.disconnected, 0)
+
+    def test_snapshot_sem_servico_do_google(self):
+        app = FakeApp(service=None)
+        snap = settings_conexoes.snapshot(app)
+        self.assertFalse(snap["google"]["available"])
+
+
+if __name__ == "__main__":
+    unittest.main()

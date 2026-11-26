@@ -189,23 +189,28 @@ def discover_piper_voices(model_dir: str | Path) -> tuple[InstalledVoice, ...]:
 
 
 def choose_language(preference: str | None, voices: tuple[InstalledVoice, ...], *,
-                    detected_language: str | None = None) -> LanguageChoice:
+                    detected_language: str | None = None,
+                    preferred_id: str | None = None) -> LanguageChoice:
     """Explicit preference wins. Auto STT stays None; a detected tag selects TTS.
 
     No automatic fallback to a different-language voice. Missing local TTS means
     text-only until an appropriate voice is installed separately by the user.
     ISO validity is not a guarantee the chosen Whisper model supports a language.
+    A saved preferred_id wins only if it is an installed voice of the same family.
     """
     requested = normalize_language(preference)
     selected = requested or normalize_language(detected_language) or "pt-BR"
+    family = selected.split("-", 1)[0]
+    preferred = next((voice for voice in voices if preferred_id and voice.id == preferred_id
+                      and voice.language.split("-", 1)[0] == family), None)
     exact = next((voice for voice in voices if voice.language == selected), None)
     same_family = next((voice for voice in voices
-                        if voice.language.split("-", 1)[0] == selected.split("-", 1)[0]), None)
-    voice = exact or same_family
+                        if voice.language.split("-", 1)[0] == family), None)
+    voice = preferred or exact or same_family
     return LanguageChoice(requested, requested.split("-", 1)[0] if requested else None,
                           voice.language if voice else None, voice,
-                          "installed_exact" if exact else "installed_same_language" if voice
-                          else "no_installed_voice_text_only")
+                          "installed_preferred" if preferred else "installed_exact" if exact
+                          else "installed_same_language" if voice else "no_installed_voice_text_only")
 
 
 _ACKS = {

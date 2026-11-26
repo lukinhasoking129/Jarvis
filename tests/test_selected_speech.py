@@ -105,7 +105,7 @@ class CooperativePlayer:
         self.level_callback = None
         self.stop_event = None
 
-    def __call__(self, wav, preference, stop_event, *, on_started, on_level):
+    def __call__(self, wav, preference, stop_event, *, on_started, on_level, gain=1.0):
         self.calls.append((wav, preference))
         if len(self.calls) > 1:
             on_started()
@@ -165,7 +165,7 @@ class SelectedSpeechTests(unittest.IsolatedAsyncioTestCase):
             return next(iterator)
 
         if player is None:
-            def player(wav, preference, stop_event, *, on_started, on_level):
+            def player(wav, preference, stop_event, *, on_started, on_level, gain=1.0):
                 on_started()
                 return {"cancelled": False}
         speech = SelectedSpeech(queue.Queue(), config or CONFIG,
@@ -234,7 +234,7 @@ class SelectedSpeechTests(unittest.IsolatedAsyncioTestCase):
         signals = FakeSignals()
         played = []
 
-        def player(wav, preference, stop_event, *, on_started, on_level):
+        def player(wav, preference, stop_event, *, on_started, on_level, gain=1.0):
             played.append((wav, preference, stop_event))
             on_started()
             on_level(.5)
@@ -256,7 +256,7 @@ class SelectedSpeechTests(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider(chunks=(b'one', b'two', b'three'))
         played = []
 
-        def player(wav, preference, stop_event, *, on_started, on_level):
+        def player(wav, preference, stop_event, *, on_started, on_level, gain=1.0):
             played.append(wav)
             on_started()
             return {'cancelled': False}
@@ -339,7 +339,7 @@ class SelectedSpeechTests(unittest.IsolatedAsyncioTestCase):
         signals = FakeSignals()
         played = []
 
-        def player(wav, preference, stop_event, *, on_started, on_level):
+        def player(wav, preference, stop_event, *, on_started, on_level, gain=1.0):
             played.append(wav)
             on_started()
             raise RuntimeError("synthetic audio failure")

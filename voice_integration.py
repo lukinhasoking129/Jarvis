@@ -239,6 +239,7 @@ def audio_devices_dialog(app):
     voice_frame.pack(fill="x", pady=4)
     voice_box = ttk.Combobox(voice_frame, textvariable=voice_var, state="disabled", width=40)
     voice_box.pack(side="left", fill="x", expand=True)
+    # Desabilitado de propósito: não há gerenciador de voz Piper para testar (o antigo voice_manager nunca foi criado).
     preview_voice_btn = ttk.Button(voice_frame, text="Testar voz…", state="disabled")
     preview_voice_btn.pack(side="left", padx=8)
     
@@ -256,7 +257,8 @@ def audio_devices_dialog(app):
         if state["closed"]:
             return
         try:
-            choice = choose_language(variables["language"].get(), state["voices"])
+            choice = choose_language(variables["language"].get(), state["voices"],
+                                     preferred_id=getattr(app, "piper_voice", "") or None)
             installed = ", ".join(sorted({voice.language for voice in state["voices"]})) or "nenhum"
             if choice.tts_voice is None:
                 detail = "Sem voz Piper compatível instalada: saída local somente texto."
@@ -268,11 +270,9 @@ def audio_devices_dialog(app):
             voice_list = state["voices"]
             voice_box.configure(values=tuple(v.id for v in voice_list), state="readonly" if voice_list else "disabled")
             if voice_list:
-                current_voice = getattr(app, "current_voice_id", "") or voice_list[0].id
-                voice_var.set(current_voice)
-                preview_voice_btn.configure(state="normal")
-            else:
-                preview_voice_btn.configure(state="disabled")
+                saved_voice = getattr(app, "piper_voice", "")
+                voice_var.set(saved_voice if any(v.id == saved_voice for v in voice_list) else voice_list[0].id)
+                state["shown_voice"] = voice_var.get()
         except ValueError:
             voice_status.configure(text="Código inválido. Exemplos: auto, pt-BR, en, es. Use um código ISO, não o nome do idioma.")
     language_box.bind("<<ComboboxSelected>>", update_voice, add="+")
@@ -284,59 +284,6 @@ def audio_devices_dialog(app):
     
     voice_var.trace_add("write", on_voice_change)
 
-    def preview_voice():
-        if not state["voice_manager"]:
-            return
-        voice_id = voice_var.get()
-        if not voice_id:
-            messagebox.showerror("Voz não selecionada", "Escolha uma voz antes de testar.", parent=dialog)
-            return
-        if not messagebox.askyesno("Testar voz", f"Reproduzir amostra da voz '{voice_id}'? Confira o volume.", parent=dialog):
-            return
-        preview_voice_btn.configure(state="disabled")
-        status.configure(text=f"Testando voz {voice_id}…")
-        
-        def test_worker():
-            try:
-                import asyncio
-                async def run_test():
-                    await state["voice_manager"].primary_provider.warmup()
-                    import tempfile
-                    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-                        temp_path = Path(f.name)
-                    try:
-                        await state["voice_manager"].primary_provider.speak(
-                            f"Olá, esta é a voz {voice_id} para teste.", temp_path)
-                        
-                        from device_audio import play_wav
-                        output_pref = getattr(app, "output_preference", None)
-                        stop_event = threading.Event()
-                        signals = getattr(app, "_central_signals", None)
-                        key = f"voice-preview-{time.monotonic_ns()}"
-                        try:
-                            receipt = await asyncio.to_thread(
-                                play_wav, temp_path.read_bytes(), output_pref, stop_event,
-                                on_started=(lambda: signals.playback(key, True)) if signals else None,
-                                on_level=signals.output if signals else None)
-                        finally:
-                            if signals:
-                                signals.playback(key, False)
-                    finally:
-                        temp_path.unlink(missing_ok=True)
-                
-                asyncio.run(run_test())
-                if not state["closed"]:
-                    dialog.after(0, lambda: status.configure(text=f"Teste da voz {voice_id} concluído."))
-            except Exception as e:
-                if not state["closed"]:
-                    dialog.after(0, lambda: status.configure(text=f"Erro no teste: {e}"))
-            finally:
-                if not state["closed"]:
-                    dialog.after(0, lambda: preview_voice_btn.configure(state="normal"))
-        
-        threading.Thread(target=test_worker, daemon=True, name="jarvis-voice-preview").start()
-    
-    preview_voice_btn.configure(command=preview_voice)
 
     def selected(kind):
         value = variables[kind].get()
@@ -348,19 +295,20 @@ def audio_devices_dialog(app):
     def save():
         if not state["loaded"] or state["preview"]:
             return
+        # apply_voice_preferences grava por save_audio_preferences; se recusar ou falhar, volta o volume e a voz.
+        previous = (getattr(app, "voice_volume", 1.0), getattr(app, "piper_voice", ""))
         try:
             language = normalize_language(variables["language"].get()) or "auto"
-            
-            # Salva volume
             app.voice_volume = volume_var.get()
-            
-            # Salva voz atual
-            app.current_voice_id = voice_var.get()
-            
+            # Só fixa a voz se a pessoa trocou: a primeira da lista mostrada não vence a escolha automática.
+            if voice_var.get() != state.get("shown_voice"):
+                app.piper_voice = voice_var.get()
             if app.apply_voice_preferences(selected("input"), selected("output"), language) is False:
+                app.voice_volume, app.piper_voice = previous
                 status.configure(text="Preferências não aplicadas; verifique o estado da conversa.")
                 return
         except Exception:
+            app.voice_volume, app.piper_voice = previous
             messagebox.showerror("Voz não salva", "Não foi possível aplicar. Confira o idioma e selecione dispositivos disponíveis.", parent=dialog)
             return
         dialog.destroy()
