@@ -232,6 +232,65 @@ class CentralWebServerTests(unittest.TestCase):
         body = json.dumps({"type": "send", "text": "é" * 5000}, ensure_ascii=False).encode("utf-8")
         self.assertEqual(413, self.request("POST", "/api/command", body)[0])
 
+    def test_conversation_mode_closed_list_exact_fields(self):
+        for mode in ("economico", "ao_vivo", "local"):
+            command = {"type": "conversation_mode", "mode": mode}
+            with self.subTest(mode=mode):
+                self.assertEqual(202, self.request("POST", "/api/command", command)[0])
+                self.assertEqual([command], self.server.drain_commands())
+        recusados = [
+            {"type": "conversation_mode"},
+            {"type": "conversation_mode", "mode": "local", "confirmed": True},
+            {"type": "conversation_mode", "mode": "local", "save": False},
+            {"type": "conversation_mode", "mode": "turbo"},
+            {"type": "conversation_mode", "mode": ""},
+            {"type": "conversation_mode", "mode": "Local"},
+            {"type": "conversation_mode", "mode": "Pipeline local — STT→LLM→TTS (offline)"},
+            {"type": "conversation_mode", "mode": 2},
+            {"type": "conversation_mode", "mode": None},
+            {"type": "conversation_mode", "mode": ["local"]},
+            {"type": "conversation_mode", "mode": True},
+        ]
+        for command in recusados:
+            with self.subTest(command=command):
+                self.assertEqual(400, self.request("POST", "/api/command", command)[0])
+        self.assertEqual(400, self.request("POST", "/api/command",
+                                           b'{"type":"conversation_mode","mode":"local","mode":"ao_vivo"}')[0])
+        self.assertEqual([], self.server.drain_commands())
+
+    def test_hub_open_study_left_for_the_settings_screen(self):
+        # "Configurar" do Estudo abre a seção Memória na própria Central; a janela Tk não abre mais por aqui.
+        self.assertEqual(400, self.request("POST", "/api/command", {"type": "hub", "action": "open_study"})[0])
+        self.assertEqual([], self.server.drain_commands())
+
+    def test_settings_action_confirmed_and_text_id_rules(self):
+        aceitos = [
+            {"type": "settings_action", "action": "devices_refresh", "confirmed": True},
+            {"type": "settings_action", "action": "continuity_delete", "id": 3, "confirmed": False},
+            {"type": "settings_action", "action": "weather_city_search", "id": "Sao Paulo"},
+            {"type": "settings_action", "action": "test_search", "id": "é" * 200},
+        ]
+        for command in aceitos:
+            with self.subTest(command=command):
+                self.assertEqual(202, self.request("POST", "/api/command", command)[0])
+                self.assertEqual([command], self.server.drain_commands())
+        recusados = [
+            {"type": "settings_action", "action": "devices_refresh", "confirmed": "sim"},
+            {"type": "settings_action", "action": "devices_refresh", "confirmed": 1},
+            {"type": "settings_action", "action": "devices_refresh", "id": "x"},
+            {"type": "settings_action", "action": "test_search", "id": ""},
+            {"type": "settings_action", "action": "test_search", "id": "a\nb"},
+            {"type": "settings_action", "action": "test_search", "id": "x\x7f"},
+            {"type": "settings_action", "action": "test_search", "id": "x" * 201},
+            {"type": "settings_action", "action": "test_search", "id": "\ud800"},
+            {"type": "settings_action", "action": "continuity_delete", "id": True},
+            {"type": "settings_action", "action": "continuity_delete", "id": 0},
+        ]
+        for command in recusados:
+            with self.subTest(command=command):
+                self.assertEqual(400, self.request("POST", "/api/command", command)[0])
+        self.assertEqual([], self.server.drain_commands())
+
     def test_queue_fifo_no_overwrite_and_drain_limit(self):
         first = {"type": "send", "text": "first"}
         second = {"type": "draft", "text": "second"}

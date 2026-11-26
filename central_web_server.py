@@ -28,8 +28,10 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _HEX_COLOR = re.compile(r"#[0-9a-f]{6}")
 _APPEARANCE_COLORS = ("accent", "core", "typing", "listening", "speaking", "thinking", "background")
 _APPEARANCE_FIELDS = {"type", "name", "user_name", "logo_tint", *_APPEARANCE_COLORS}
-_HUB_ACTIONS = frozenset({"open_skills", "open_evolution", "open_study", "open_specialists",
+_HUB_ACTIONS = frozenset({"open_skills", "open_evolution", "open_specialists",
                           "study_start", "study_stop", "skill_new", "skill_scan", "skill_enable"})
+# Troca do modo na barra da conversa: a mesma lista fechada do modo padrão do esquema.
+_CONVERSATION_MODES = settings_schema.option("conversation_mode").choices
 _SKILL_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\.py")
 _MAX_STATIC_BYTES = 16 * 1024 * 1024
 _CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; "
@@ -46,6 +48,12 @@ _ASSETS = {
     "/settings_sistema.js": ("settings_sistema.js", "text/javascript; charset=utf-8"),
     "/settings_ativacao.js": ("settings_ativacao.js", "text/javascript; charset=utf-8"),
     "/settings_memoria.js": ("settings_memoria.js", "text/javascript; charset=utf-8"),
+    "/settings_voz.js": ("settings_voz.js", "text/javascript; charset=utf-8"),
+    "/settings_conversa.js": ("settings_conversa.js", "text/javascript; charset=utf-8"),
+    "/settings_conexoes.js": ("settings_conexoes.js", "text/javascript; charset=utf-8"),
+    "/settings_voce.js": ("settings_voce.js", "text/javascript; charset=utf-8"),
+    "/settings_aparencia.js": ("settings_aparencia.js", "text/javascript; charset=utf-8"),
+    "/central_appearance.js": ("central_appearance.js", "text/javascript; charset=utf-8"),
     "/marca.png": ("marca.png", "image/png"),
     "/icone.ico": ("icone.ico", "image/x-icon"),
     "/vendor/three.module.min.js": ("vendor/three.module.min.js", "text/javascript; charset=utf-8"),
@@ -141,6 +149,22 @@ def _settings_value(kind: str, value: Any, max_text: int) -> None:
         raise ValueError("invalid settings value")
 
 
+def _settings_action_id(item: Any) -> None:
+    """Id de ação: inteiro ≥ 1 (bool não vale) ou texto de 1 a 200 caracteres, UTF-8, sem controle."""
+    if type(item) is int:
+        if item < 1:
+            raise ValueError("invalid settings_action id")
+        return
+    if type(item) is not str or not 1 <= len(item) <= 200:
+        raise ValueError("invalid settings_action id")
+    if any(ord(caractere) < 32 or ord(caractere) == 127 for caractere in item):
+        raise ValueError("invalid settings_action id")
+    try:
+        item.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("invalid settings_action id") from None
+
+
 def _command(body: bytes) -> dict:
     try:
         command = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object,
@@ -171,6 +195,10 @@ def _command(body: bytes) -> dict:
     elif kind == "presence":
         if set(command) != {"type", "active"} or type(command["active"]) is not bool:
             raise ValueError("invalid presence command")
+    elif kind == "conversation_mode":
+        if (set(command) != {"type", "mode"} or type(command["mode"]) is not str
+                or command["mode"] not in _CONVERSATION_MODES):
+            raise ValueError("invalid conversation_mode command")
     elif kind == "appearance":
         # Nome e cores; qualquer subconjunto, mas ao menos um campo além de "type".
         if not set(command) <= _APPEARANCE_FIELDS or len(command) < 2:
@@ -293,13 +321,13 @@ def _command(body: bytes) -> dict:
         if type(action) is not str or action not in settings_schema.ACTIONS:
             raise ValueError("unknown settings_action action")
         _, takes_id = settings_schema.ACTIONS[action]
-        if takes_id:
-            if set(command) != {"type", "action", "id"}:
-                raise ValueError("invalid settings_action command")
-            if type(command["id"]) is not int or command["id"] < 1:
-                raise ValueError("invalid settings_action id")
-        elif set(command) != {"type", "action"}:
+        base = {"type", "action", "id"} if takes_id else {"type", "action"}
+        if set(command) not in (base, base | {"confirmed"}):
             raise ValueError("invalid settings_action command")
+        if "confirmed" in command and type(command["confirmed"]) is not bool:
+            raise ValueError("invalid settings_action command")
+        if takes_id:
+            _settings_action_id(command["id"])
     else:
         raise ValueError("unknown command")
     return command

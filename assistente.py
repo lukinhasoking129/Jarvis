@@ -5,6 +5,7 @@ import datetime as dt
 import io
 import json
 import os
+import sys
 import time
 from pathlib import Path
 import queue
@@ -55,6 +56,9 @@ def data_dir_problem(path: Path) -> str:
 
 
 DATA_DIR = _resolve_data_dir()
+# Rodando como `python assistente.py`, os módulos que fazem `from assistente import ...`
+# recebem este mesmo módulo em vez de executar uma segunda cópia do arquivo.
+sys.modules.setdefault("assistente", sys.modules[__name__])
 DATA_DIR_PROBLEM = data_dir_problem(DATA_DIR)
 from desktop_theme import (BG, PANEL, FG, MUTED, CYAN, BORDER, SURFACE,
                            install_theme)
@@ -66,10 +70,39 @@ CONVERSATION_MODES = (
     "Natural ao vivo — Gemini Live",
     "Pipeline local — STT→LLM→TTS (offline)",
 )
+# Ids salvos em audio.json; mesma ordem de CONVERSATION_MODES.
+CONVERSATION_MODE_IDS = ("economico", "ao_vivo", "local")
+
+
+def conversation_mode_label(mode_id):
+    return CONVERSATION_MODES[CONVERSATION_MODE_IDS.index(mode_id)]
+
+
+def _load_voice_prefs(app, value):
+    """Lê as chaves de voz de audio.json; valor inválido ou de tipo errado cai no padrão."""
+    if isinstance(value.get("speak_enabled"), bool):
+        app.saved_speak_enabled = value["speak_enabled"]
+    volume = value.get("voice_volume")
+    if isinstance(volume, (int, float)) and not isinstance(volume, bool) and 0 <= volume <= 1:
+        app.voice_volume = round(float(volume), 2)
+    voice = value.get("piper_voice")
+    if isinstance(voice, str) and len(voice) <= 128:
+        app.piper_voice = voice
+    if value.get("conversation_mode") in CONVERSATION_MODE_IDS:
+        app.default_conversation_mode = value["conversation_mode"]
 
 
 # Mensagem que wakeword.py emite quando a escuta (não a gravação) falha.
 _WAKE_LISTENER_ERROR = "A escuta local foi interrompida. Confira o microfone."
+
+
+def save_connection_preferences(connection):
+    """Único gravador de conexao.json: só provedor, projeto, autenticação e caminho. Nunca a chave."""
+    prefs = {name: getattr(connection, name) for name in ("mode", "project", "auth_mode", "credentials_path")}
+    target = DATA_DIR / "conexao.json"
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(target)
 
 
 class App:
@@ -154,6 +187,10 @@ class App:
         self.saved_private_windows = "Bitwarden, KeePass, 1Password, Gerenciador de Senhas"
         self.saved_autonomous_mode = False
         self.saved_notifications_enabled = True
+        self.saved_speak_enabled = True
+        self.voice_volume = 1.0
+        self.piper_voice = ""
+        self.default_conversation_mode = "economico"
         from voicestudio_host import load as load_tts_preferences
         load_tts_preferences(self, {})
         try:
@@ -214,6 +251,7 @@ class App:
                     self.saved_notifications_enabled = value["notifications_enabled"]
                 if isinstance(value.get("autonomous_mode"), bool):
                     self.saved_autonomous_mode = value["autonomous_mode"]
+                _load_voice_prefs(self, value)
         except (OSError, ValueError):
             pass
         self.selecting = False
@@ -252,12 +290,13 @@ class App:
             credentials_path=str(settings.get("credentials_path", "")),
             api_key=os.environ.get("GEMINI_API_KEY" if mode == "gemini" else "VERTEX_API_KEY", ""))
         self.connection_label = tk.StringVar()
-        self.speak_enabled = tk.BooleanVar(value=True)
+        self.speak_enabled = tk.BooleanVar(value=self.saved_speak_enabled)
         self.status = tk.StringVar(value="Pronto. Use Configurar conexão para selecionar seu acesso à IA.")
         self.speech_status = tk.StringVar(value="Voz econômica: Antônio · voz natural ao vivo: Gacrux")
         self.mic_level = tk.DoubleVar(value=0)
         self.silence_seconds = tk.DoubleVar(value=getattr(self, "saved_silence_seconds", 1.4))
-        self.conversation_mode = tk.StringVar(value=CONVERSATION_MODES[0])
+        self.conversation_mode = tk.StringVar(
+            value=conversation_mode_label(self.default_conversation_mode))
         self.live_screen_enabled = tk.BooleanVar(value=self.saved_screen_enabled)
         self.local_actions_enabled = tk.BooleanVar(value=self.saved_actions_enabled)
         self.action_confirmations_enabled = tk.BooleanVar(
@@ -808,12 +847,7 @@ class App:
                 api_key="" if vertex else key.get().strip())
             try:
                 connection.validate()
-                # Apenas preferência, ID de projeto e caminho; nunca conteúdo JSON, tokens ou chave.
-                prefs = {name: getattr(connection, name) for name in ("mode", "project", "auth_mode", "credentials_path")}
-                target = DATA_DIR / "conexao.json"
-                temporary = target.with_suffix(".tmp")
-                temporary.write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
-                temporary.replace(target)
+                save_connection_preferences(connection)
             except UserError as exc:
                 messagebox.showerror("Conexão", str(exc), parent=dialog)
                 return
@@ -1801,7 +1835,8 @@ class App:
             return
         from voice_policy import choose_language, discover_piper_voices
         voice_choice = choose_language(getattr(self, 'language_preference', 'pt-BR'),
-            discover_piper_voices(Path(__file__).parent / 'piper_models'))
+            discover_piper_voices(Path(__file__).parent / 'piper_models'),
+            preferred_id=getattr(self, 'piper_voice', '') or None)
         self._voice_choice = voice_choice
         web_config = (get_autonomous_web_config(self.data_dir / "pesquisa.sqlite3") if autonomous else
                       {"enabled": self.web_research_enabled.get(),
@@ -2249,7 +2284,11 @@ class App:
                         "vision_scope_v2": True,
                         "private_windows": self.private_windows.get(),
                         "autonomous_mode": self.autonomous_mode.get(),
-                        "notifications_enabled": self.notifications_enabled.get()}
+                        "notifications_enabled": self.notifications_enabled.get(),
+                        "speak_enabled": self.speak_enabled.get() if hasattr(self, "speak_enabled") else True,
+                        "voice_volume": getattr(self, "voice_volume", 1.0),
+                        "piper_voice": getattr(self, "piper_voice", ""),
+                        "conversation_mode": getattr(self, "default_conversation_mode", "economico")}
             settings.update(known)
             temporary.write_text(json.dumps(settings, ensure_ascii=False, indent=2),
                                  encoding="utf-8")
@@ -3034,7 +3073,7 @@ class App:
                 playback_id = policy.playback_started(text)
         try:
             return play_wav(wav_bytes, getattr(self, 'output_preference', None), stop_event,
-                            on_started=started,
+                            on_started=started, gain=getattr(self, 'voice_volume', 1.0),
                             on_level=signals.output if signals is not None else None)
         finally:
             if signals is not None:

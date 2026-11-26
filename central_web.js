@@ -1,6 +1,8 @@
 import * as THREE from '/vendor/three.module.min.js';
 // Tela de Configurações (central_settings.js); os ganchos estão marcados com "Configurações:".
 import { createSettings } from '/central_settings.js';
+// Personalizar (nomes, cores, logo e ativação) mora nas seções Você e Aparência; os ganchos daqui estão em `look`.
+import { APPEARANCE_DEFAULT, LOGO_MAX_STORED, blobToDataUrl, sanitizeAppearance, wakeState, wakeView } from '/central_appearance.js';
 
 // This view is a client of the existing Jarvis runtime. It never creates a model,
 // captures audio, fabricates records, or infers semantic relationships.
@@ -29,11 +31,9 @@ const MODES = {
   thinking:{color:'#b29be9',title:'Organizando o próximo passo',description:'Processando sua solicitação.',code:'THINKING'}
 };
 // Aparência (nome e cores): o servidor é a fonte da verdade; o snapshot traz appearance + appearance_sequence.
-const APPEARANCE_DEFAULT=Object.freeze({name:'Jarvis',user_name:'',accent:'#66dce9',core:'#6ca9ff',typing:'#68e0f0',listening:'#57dfbd',speaking:'#dfb181',thinking:'#b29be9',background:'#080d16',logo_tint:''});
-const APPEARANCE_COLOR_KEYS=Object.freeze(['accent','core','typing','listening','speaking','thinking','background']);
 let appearance={...APPEARANCE_DEFAULT},appearanceSequence=null;
-// Nome salvo no servidor (a prévia do diálogo muda `appearance`, não isto) e o último bloco wake do snapshot.
-let savedAppearanceName=APPEARANCE_DEFAULT.name;
+// Aparência salva no servidor (a prévia das Configurações muda `appearance`, não isto) e o último bloco wake do snapshot.
+let savedAppearance={...APPEARANCE_DEFAULT};
 let lastWake={trained_name:null,training:false,enabled:false,last_message:''};
 const nameCase=token=>token===token.toUpperCase()?appearance.name.toLocaleUpperCase('pt-BR'):appearance.name;
 const nm=text=>String(text).replace(/jarvis/gi,nameCase);
@@ -66,6 +66,9 @@ const BUBBLE_MS=8000,BUBBLE_MAX_CHARS=280;
 let bubble={visible:false,text:'',until:0,timer:0,seenCount:null};
 let hubOpen=false,hubSequence=0,hubPendingAction=null,draftPushSeen=null,hubEvoSignature='';
 let retainedChatScroll={top:0,atBottom:true};
+// Modo da barra da conversa: ids do comando conversation_mode; o pedido aparece até o host confirmar ou o prazo acabar.
+const SESSION_MODES=['economico','ao_vivo','local'];
+let modePending=null;
 // Node approval modal state
 let nodeApprovalState={active:false,proposal:null,resolve:null,origin:'snapshot'};
 // Propostas já respondidas nesta página: o snapshot não reabre o modal para elas.
@@ -604,9 +607,9 @@ function applyState(snapshot) {
   if(hudChanged && presentationSent!==null && JSON.stringify(presentationPayload())!==presentationSent)syncPresentation();
   readPinResult(snapshot.settings);renderPin();
   if(snapshot.appearance && typeof snapshot.appearance==='object' && Number.isSafeInteger(snapshot.appearance_sequence) && snapshot.appearance_sequence!==appearanceSequence) {
-    appearanceSequence=snapshot.appearance_sequence;applyAppearance(snapshot.appearance);savedAppearanceName=sanitizeAppearance(snapshot.appearance).name;
+    appearanceSequence=snapshot.appearance_sequence;applyAppearance(snapshot.appearance);savedAppearance=sanitizeAppearance(snapshot.appearance);
   }
-  if(snapshot.wake && typeof snapshot.wake==='object') {lastWake=wakeState(snapshot.wake);renderWake();}
+  if(snapshot.wake && typeof snapshot.wake==='object')lastWake=wakeState(snapshot.wake);
   // Configurações: resultado das mudanças (settings.result) e valores quando a tela está aberta.
   settingsUi.render(snapshot.settings);
   if(snapshot.appearance && typeof snapshot.appearance==='object')void syncLogo(snapshot.appearance.logo);
@@ -1127,6 +1130,7 @@ function updateActivity() {
   ui.outputMeter.parentElement.title=state.activity.output_meter_available===false?'Sem medidor real de saída neste formato de áudio':'Nível real de saída';
   ui.modeCode.textContent=config.code;
   ui.inputMeter.style.width=`${state.activity.input_level*100}%`;ui.outputMeter.style.width=`${state.activity.output_level*100}%`;
+  renderDevices();renderSessionMode();
   ui.listenButton.classList.toggle('active',mode==='listening');ui.listenButton.querySelector('span').textContent=mode==='listening'?'Ouvindo…':'Usar voz';
   $('listenMenu').textContent=mode==='listening'?'Parar escuta':'Usar voz';$('listenMenu').setAttribute('aria-pressed',String(mode==='listening'));
   updateOrbLabel();
@@ -1156,25 +1160,9 @@ $('refreshButton').addEventListener('click',()=>void command('refresh'));
 $('reviewButton').addEventListener('click',()=>void command('review'));
 // ---- Aparência: nome + cores -------------------------------------------------
 const NAME_TEMPLATES=new WeakMap(),NAME_ATTRS=['aria-label','title','placeholder'];
-const APPEARANCE_PRESETS=[
-  {label:'Padrão',accent:'#66dce9',core:'#6ca9ff'},{label:'Âmbar',accent:'#f2b36b',core:'#e8a24a'},
-  {label:'Esmeralda',accent:'#5fe3a6',core:'#34d399'},{label:'Violeta',accent:'#b79cff',core:'#8b7cf6'},
-  {label:'Rubi',accent:'#ff7a8a',core:'#f0506e'}];
-const HEX=/^#[0-9a-f]{6}$/;
-function sanitizeAppearance(value) {
-  const source=value && typeof value==='object'?value:{};
-  let name=typeof source.name==='string'?source.name.replace(/[^\p{L}\p{N}_ .'-]/gu,'').replace(/\s+/g,' ').trim().slice(0,24).trim():'';
-  if(name.length<2)name=APPEARANCE_DEFAULT.name;
-  const userName=typeof source.user_name==='string'?source.user_name.replace(/[^\p{L}\p{N}_ .'-]/gu,'').replace(/\s+/g,' ').trim().slice(0,24).trim():'';
-  const color=(raw,fallback)=>typeof raw==='string' && HEX.test(raw.trim().toLowerCase())?raw.trim().toLowerCase():fallback;
-  const result={name,user_name:userName};
-  for(const key of APPEARANCE_COLOR_KEYS)result[key]=color(source[key],APPEARANCE_DEFAULT[key]);
-  result.logo_tint=color(source.logo_tint,'');   // '' = logo original, sem coloração
-  return result;
-}
 function renderStaticNames() {
   // Configurações: a tela desenha o nome por conta própria (wakeView), então fica fora da troca.
-  const skip=element=>Boolean(element.closest('script,style,textarea,#messages .message-text,#appearanceDialog,#settingsScreen,#compactBubble'));
+  const skip=element=>Boolean(element.closest('script,style,textarea,#messages .message-text,#settingsScreen,#compactBubble'));
   const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   for(let node=walker.nextNode();node;node=walker.nextNode()) {
     if(!node.parentElement || skip(node.parentElement))continue;
@@ -1210,7 +1198,7 @@ function applyAppearance(value) {
 // ---- Logo personalizado (PNG) -------------------------------------------------
 // O servidor guarda o PNG já validado e reduzido (GET /api/logo, com token). Aqui ele vira a
 // variável CSS --logo-url, que substitui o ícone orbital em todos os lugares onde ele aparece.
-const LOGO_SIGNATURE=[137,80,78,71,13,10,26,10],LOGO_MAX_FILE=8*1024*1024,LOGO_SIZE=256,LOGO_MAX_STORED=1024*1024;
+// logoDraft: o logo da prévia das Configurações (null = o salvo; {url} = PNG novo; {clear:true} = o padrão).
 let logoRev=null,logoCommitted=null,logoDraft=null,logoTicket=0,logoRetryAt=0;
 // Coloração por luminância: o pixel mais claro do logo vira a cor escolhida e os mais escuros viram
 // versões mais escuras dela (branco+cinza + azul = azul + azul escuro). A luminância é relativa ao
@@ -1236,7 +1224,7 @@ async function tintLogoUrl(url,hex) {
   return canvas.toDataURL('image/png');
 }
 let logoRenderTicket=0,logoRenderKey=null;
-// Fonte exibida = rascunho do diálogo (se houver) ou o logo salvo; a cor vem da aparência atual.
+// Fonte exibida = rascunho das Configurações (se houver) ou o logo salvo; a cor vem da aparência atual.
 async function renderLogo() {
   const source=logoDraft?logoDraft.url:logoCommitted,tint=appearance.logo_tint || '',key=`${tint}|${source || ''}`;
   if(key===logoRenderKey)return;
@@ -1253,7 +1241,6 @@ function setLogoUrl(url) {
   if(typeof url==='string' && url.startsWith('data:image/png;base64,')){root.style.setProperty('--logo-url',`url("${url}")`);root.dataset.customLogo='1';}
   else{root.style.removeProperty('--logo-url');delete root.dataset.customLogo;}
 }
-const blobToDataUrl=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
 async function syncLogo(rev) {
   if(!Number.isSafeInteger(rev) || rev<0 || rev===logoRev || performance.now()<logoRetryAt)return;
   if(rev===0){logoRev=0;logoCommitted=null;void renderLogo();return;}
@@ -1268,28 +1255,6 @@ async function syncLogo(rev) {
     logoRev=rev;logoCommitted=url;void renderLogo();
   } catch { if(ticket===logoTicket)logoRetryAt=performance.now()+5000; }   // tenta de novo no próximo snapshot
 }
-function stageLogoClear(){logoDraft={blob:null,url:null,clear:true};void renderLogo();}
-function discardLogoDraft(){if(!logoDraft)return;logoDraft=null;void renderLogo();}
-async function stageLogoFile(file) {
-  const say=text=>{appearanceUi.status.textContent=text;};
-  if(!file)return;
-  if(file.size>LOGO_MAX_FILE){say('PNG muito grande (máximo 8 MB).');return;}
-  const head=new Uint8Array(await file.slice(0,8).arrayBuffer());
-  if(!LOGO_SIGNATURE.every((byte,index)=>head[index]===byte)){say('O arquivo precisa ser um PNG.');return;}
-  let bitmap;
-  try{bitmap=await createImageBitmap(file);}catch{say('Não consegui ler essa imagem.');return;}
-  try {
-    const scale=Math.min(1,LOGO_SIZE/Math.max(bitmap.width,bitmap.height));
-    const canvas=document.createElement('canvas');
-    canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-    if(!blob || blob.size>LOGO_MAX_STORED){say('Não consegui preparar essa imagem.');return;}
-    const url=await blobToDataUrl(blob);
-    logoDraft={blob,url,clear:false};void renderLogo();say('');
-  } catch { say('Não consegui preparar essa imagem.'); }
-  finally { bitmap.close?.(); }
-}
 async function uploadLogo(blob) {
   if(!token)return false;
   try {
@@ -1297,118 +1262,23 @@ async function uploadLogo(blob) {
     return response.ok;
   } catch { return false; }
 }
-$('appearanceLogoPick').addEventListener('click',()=>$('appearanceLogoFile').click());
-$('appearanceLogoClear').addEventListener('click',stageLogoClear);
-$('appearanceLogoFile').addEventListener('change',event=>{const file=event.target.files[0];event.target.value='';void stageLogoFile(file);});
-const appearanceUi={dialog:$('appearanceDialog'),form:$('appearanceForm'),name:$('appearanceName'),status:$('appearanceStatus'),presets:$('appearancePresets'),
-  colors:Object.fromEntries(APPEARANCE_COLOR_KEYS.map(key=>[key,$('appearance'+key[0].toUpperCase()+key.slice(1))])),
-  tintOn:$('appearanceLogoTintOn'),tint:$('appearanceLogoTint'),userName:$('appearanceUserName'),
-  wakeBox:$('appearanceWake'),wakeText:$('appearanceWakeText'),wakeHint:$('appearanceWakeHint'),
-  wakeTrain:$('appearanceWakeTrain'),wakeLast:$('appearanceWakeLast')};
-let appearanceOpener=null,appearanceCommitted=null;
-const draftAppearance=()=>sanitizeAppearance({name:appearanceUi.name.value,user_name:appearanceUi.userName.value,
-  ...Object.fromEntries(APPEARANCE_COLOR_KEYS.map(key=>[key,appearanceUi.colors[key].value])),
-  logo_tint:appearanceUi.tintOn.checked?appearanceUi.tint.value:''});
-// Bloco "Ativação por voz": compara o nome salvo com o último wake do snapshot (fonte da verdade).
-const wakeState=value=>({trained_name:typeof value.trained_name==='string'?value.trained_name:null,
-  training:value.training===true,enabled:value.enabled===true,last_message:typeof value.last_message==='string'?value.last_message:''});
-// Sem gravação, só chama atenção se a escuta estiver ligada; com gravação, chama atenção se o nome mudou.
-const wakeNeedsAttention=(name,wake)=>wake.trained_name===null?wake.enabled:wake.trained_name!==name;
-function setText(element,text) {
-  if(element.textContent!==text)element.textContent=text;
-}
-// Texto e estado do bloco "Ativação por voz". Configurações: a tela de Configurações usa a mesma função.
-function wakeView() {
-  const wake=lastWake,name=savedAppearanceName,trained=wake.trained_name;
-  let text,alert=false;
-  if(trained===null && !wake.enabled) text='Ativação por voz desligada.';
-  else if(trained===null) {text='A ativação por voz ainda não tem nome gravado.';alert=true;}
-  else if(trained!==name) {text=`A ativação por voz ainda responde a “${trained}”.`;alert=true;}
-  else text=`A ativação por voz responde a “${name}”.`;
-  return {text,alert:alert && wakeNeedsAttention(name,wake),longName:/\s/.test(name) || name.length>12,training:wake.training,
-    button:wake.training?'Gravando… diga o nome 3 vezes':`Gravar “${name}” e ativar escuta`,last:wake.last_message};
-}
-function renderWake() {
-  const view=wakeView();
-  appearanceUi.wakeBox.classList.toggle('appearance-wake-alert',view.alert);
-  setText(appearanceUi.wakeText,view.text);
-  appearanceUi.wakeHint.hidden=!view.longName;
-  appearanceUi.wakeTrain.disabled=view.training;
-  setText(appearanceUi.wakeTrain,view.button);
-  appearanceUi.wakeLast.hidden=!view.last;
-  setText(appearanceUi.wakeLast,view.last);
-}
-function previewAppearance() {
-  appearanceUi.tint.disabled=!appearanceUi.tintOn.checked;
-  const draft=draftAppearance();
-  appearanceUi.status.textContent=appearanceUi.name.value.trim().length<2?`Nome muito curto: será mantido "${APPEARANCE_DEFAULT.name}".`:'';
-  applyAppearance(draft);
-  for(const button of appearanceUi.presets.children)button.setAttribute('aria-pressed',String(button.dataset.accent===draft.accent && button.dataset.core===draft.core));
-}
-function openAppearance() {
-  appearanceOpener=document.activeElement;appearanceCommitted={...appearance};logoDraft=null;
-  appearanceUi.name.value=appearance.name;appearanceUi.userName.value=appearance.user_name || '';
-  for(const key of APPEARANCE_COLOR_KEYS)appearanceUi.colors[key].value=appearance[key];
-  appearanceUi.tintOn.checked=Boolean(appearance.logo_tint);appearanceUi.tint.value=appearance.logo_tint || appearance.accent;
-  appearanceUi.status.textContent='';appearanceUi.dialog.hidden=false;previewAppearance();renderWake();
-  appearanceUi.name.focus({preventScroll:true});appearanceUi.name.select();
-}
-function closeAppearance(save) {
-  if(appearanceUi.dialog.hidden)return;
-  appearanceUi.dialog.hidden=true;
-  if(!save && appearanceCommitted)applyAppearance(appearanceCommitted);
-  if(!save)discardLogoDraft();
-  appearanceCommitted=null;
-  if(appearanceOpener && typeof appearanceOpener.focus==='function')appearanceOpener.focus({preventScroll:true});
-}
-for(const preset of APPEARANCE_PRESETS) {
-  const button=document.createElement('button');button.type='button';button.dataset.accent=preset.accent;button.dataset.core=preset.core;
-  const swatch=document.createElement('i');swatch.style.background=`linear-gradient(135deg,${preset.accent} 50%,${preset.core} 50%)`;
-  button.append(swatch,document.createTextNode(preset.label));
-  button.addEventListener('click',()=>{appearanceUi.colors.accent.value=preset.accent;appearanceUi.colors.core.value=preset.core;previewAppearance();});
-  appearanceUi.presets.append(button);
-}
-for(const field of [appearanceUi.name,appearanceUi.userName,appearanceUi.tintOn,appearanceUi.tint,...Object.values(appearanceUi.colors)])field.addEventListener('input',previewAppearance);
-appearanceUi.wakeTrain.addEventListener('click',()=>{void command('wake_train');});
-$('appearanceTop').addEventListener('click',openAppearance);
-$('appearanceClose').addEventListener('click',()=>closeAppearance(false));
-$('appearanceBackdrop').addEventListener('click',()=>closeAppearance(false));
-$('appearanceReset').addEventListener('click',()=>{appearanceUi.name.value=APPEARANCE_DEFAULT.name;for(const key of APPEARANCE_COLOR_KEYS)appearanceUi.colors[key].value=APPEARANCE_DEFAULT[key];appearanceUi.tintOn.checked=false;previewAppearance();stageLogoClear();});
-appearanceUi.form.addEventListener('submit',async event=>{
-  event.preventDefault();
-  const draft=draftAppearance();
-  const accepted=await command('appearance',draft);
-  if(!accepted){appearanceUi.status.textContent='Não foi possível salvar. Tente novamente.';return;}
-  // Salvo: a prévia já é o estado salvo, então × e Esc não podem reverter nada daqui em diante.
-  savedAppearanceName=draft.name;appearanceCommitted=null;
-  if(logoDraft) {
-    const sent=logoDraft.clear?await command('logo_reset'):await uploadLogo(logoDraft.blob);
-    if(!sent){appearanceUi.status.textContent='Nome e cores foram salvos, mas o logo não foi enviado. Tente novamente.';renderWake();return;}
-    logoCommitted=logoDraft.clear?null:logoDraft.url;logoDraft=null;
-  }
-  if(wakeNeedsAttention(draft.name,lastWake)) {
-    // Nome salvo diferente do que a ativação por voz responde: o diálogo fica aberto com o aviso.
-    appearanceUi.status.textContent='';renderWake();appearanceUi.wakeTrain.focus({preventScroll:true});
-    return;
-  }
-  closeAppearance(true);   // já está visível; o próximo snapshot confirma
-});
-// O diálogo não deve orbitar a câmera nem fechar o menu compacto por baixo.
-for(const type of ['pointerdown','mousedown','wheel'])appearanceUi.dialog.addEventListener(type,event=>event.stopPropagation());
-appearanceUi.dialog.addEventListener('keydown',event=>{
-  event.stopPropagation();
-  if(event.key==='Escape'){event.preventDefault();closeAppearance(false);}
-  if(event.key==='Tab'){
-    const items=[...appearanceUi.dialog.querySelectorAll('button,input')].filter(item=>!item.disabled),first=items[0],last=items.at(-1);
-    if(event.shiftKey && document.activeElement===first){event.preventDefault();last.focus();}
-    else if(!event.shiftKey && document.activeElement===last){event.preventDefault();first.focus();}
-  }
-});
+// Configurações: o que as seções Você e Aparência (central_appearance.js) usam daqui.
+const look={
+  saved:()=>savedAppearance,
+  // Pedido aceito: vale como salvo até o próximo snapshot confirmar (a ativação já compara com o nome novo).
+  commit:partial=>{savedAppearance=sanitizeAppearance({...savedAppearance,...partial});},
+  preview:value=>applyAppearance(value),
+  previewLogo:draft=>{logoDraft=draft || null;void renderLogo();},
+  keepLogo:draft=>{logoCommitted=draft.clear?null:draft.url;logoDraft=null;void renderLogo();},
+  logo:()=>logoCommitted,
+  uploadLogo,
+  reducedMotion:()=>reduced,
+  toggleMotion:()=>toggleMotion(),
+};
 const LAYOUT_NAMES=Object.freeze({central:'Central',panel:'Painel',compact:'Compacto'});
 let layout='central',layoutSequence=null;
 function setLayout(next) {
   if(!Object.hasOwn(LAYOUT_NAMES,next))return;
-  if(next==='compact')closeAppearance(false);   // o diálogo não cabe na janela compacta
   // Retain the DOM, draft, selection, graph, camera orbit and renderer. Hidden
   // compact chat must not overwrite the last visible conversation scroll state.
   if(layout!=='compact')retainedChatScroll={top:ui.messages.scrollTop,atBottom:ui.messages.scrollHeight-ui.messages.scrollTop-ui.messages.clientHeight<75};
@@ -1449,14 +1319,53 @@ function requestLayout(next) {
   setLayout(next);void command('layout',{mode:next});
 }
 // Configurações: a tela web (central_settings.js). "Abrir janela antiga" dentro dela ainda manda 'panel'.
-const settingsUi=createSettings({command,requestLayout,getLayout:()=>layout,openAppearance,wakeView});
+const settingsUi=createSettings({command,requestLayout,getLayout:()=>layout,look,wakeView:()=>wakeView(lastWake,savedAppearance.name)});
 // Com a tela aberta, clicar no modo atual (ou na marca) fecha a tela e fica nesse modo.
 const navigateLayout=mode=>{if(settingsUi.isOpen() && mode===layout){settingsUi.close({keepLayout:true});return;}requestLayout(mode);};
 // Topbar clickability fix is now in central_web.css (.topbar, .top-nav)
 for(const mode of Object.keys(LAYOUT_NAMES))for(const button of [$(`${mode}Top`),$(mode==='compact'?'compactMenuMode':`${mode}Menu`)])button.addEventListener('click',()=>navigateLayout(mode));
 $('settingsTop').addEventListener('click',()=>settingsUi.open());
+// Personalizar (ícone de paleta) abre a seção Aparência; no Compacto a tela não cabe, como Configurações.
+// Já aberta na seção Aparência: não remonta, para não perder o que está sendo editado.
+$('appearanceTop').addEventListener('click',()=>{const screen=settingsUi.diagnostics();if(!(screen.open && screen.section==='aparencia' && screen.view==='section'))settingsUi.open('aparencia');});
 // 8B: do Compacto, a tela abre no Painel e "Voltar ao Compacto" devolve a orbe.
 $('settingsMenu').addEventListener('click',()=>{setCompactMenu(false);requestLayout('panel');settingsUi.open(null,{fromCompact:true});});
+// Atalhos (medidores, clima, selo LOCAL, Estudo no Hub): data-open-settings diz a seção. Já aberta nela, não remonta.
+document.addEventListener('click',event=>{
+  const button=event.target.closest?.('[data-open-settings]');
+  if(!button || button.disabled)return;
+  const section=button.dataset.openSettings,screen=settingsUi.diagnostics();
+  if(hubOpen)setHub(false,{focus:true});   // o foco volta à orbe, e a tela devolve o foco a ela ao fechar
+  if(!(screen.open && screen.section===section && screen.view==='section'))settingsUi.open(section);
+});
+// P11/5A: o modo da barra vale só nesta sessão (comando conversation_mode, não grava em disco).
+function renderSessionMode() {
+  const select=$('sessionMode'),info=state.conversation || {};
+  const serverMode=SESSION_MODES.includes(info.mode)?info.mode:null,active=info.active===true;
+  if(modePending && (serverMode===modePending.mode || Date.now()>modePending.until))modePending=null;
+  const shown=modePending?.mode || serverMode;
+  if(shown && select.value!==shown)select.value=shown;
+  select.disabled=!connected || !serverMode || active;
+  $('sessionModeNote').hidden=!(connected && active);
+}
+$('sessionMode').addEventListener('change',async()=>{
+  const mode=$('sessionMode').value;
+  if(!SESSION_MODES.includes(mode))return;
+  const ticket={mode,until:Date.now()+4000};
+  modePending=ticket;renderSessionMode();
+  if(!await command('conversation_mode',{mode}) && modePending===ticket){modePending=null;renderSessionMode();}
+});
+// Nome do microfone e do alto-falante escolhidos, nos medidores; '' é o padrão do sistema.
+function renderDevices() {
+  for(const [id,key,label] of [['inputDevice','input_device','Entrada'],['outputDevice','output_device','Saída']]) {
+    const value=state.activity[key],text=typeof value!=='string'?'—':plain(value) || 'Padrão do sistema';
+    const button=$(id),line=button.querySelector('.level-device');
+    if(line.textContent===text)continue;
+    line.textContent=text;
+    button.setAttribute('aria-label',`${label}: ${text}. Abrir Voz e áudio`);
+    button.title=`${label}: ${text} · abrir Voz e áudio`;
+  }
+}
 for(const id of ['listenButton','listenMenu'])$(id).addEventListener('click',()=>void command(state.activity.mode==='listening'?'stop':'listen'));
 for(const id of ['stopButton','stopMenu'])$(id).addEventListener('click',()=>void command('stop'));
 $('windowMinimize').addEventListener('click',()=>nativeCall('minimize'));
@@ -1535,7 +1444,7 @@ function checkBubble() {
 $('compactBubble').addEventListener('click',()=>hideBubble());
 // ---- Menu do orbe: skills, autoevolução, estudos e especialistas ---------------------
 // Somente exibe estado e envia cliques autenticados; revisão, ativação e aprovação ficam no Tk.
-const HUB_ACTIONS=new Set(['open_skills','open_evolution','open_study','open_specialists','study_start','study_stop','skill_new','skill_scan','skill_enable']);
+const HUB_ACTIONS=new Set(['open_skills','open_evolution','open_specialists','study_start','study_stop','skill_new','skill_scan','skill_enable']);
 let hubSkillsSignature='';
 const HUB_SKILL_STATES={enabled:'ativa',stale:'mudou no disco · reinicie o programa para reativar',new:'ainda não ativada'};
 const HUB_SKILL_HOWTO='Como criar: “Nova skill” cria um exemplo e abre a pasta. Edite o arquivo .py (nome, descrição e a função handler), salve, clique em “Verificar arquivos” e depois em “Ativar”.';

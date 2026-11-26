@@ -78,6 +78,9 @@ _CONFIRM_AUTONOMOUS = ("Ligar a autonomia local? No pipeline local, o assistente
                        "na web sem pedir confirmação a cada vez.")
 _CONFIRM_CONFIRMATIONS = ("Desligar as confirmações? O assistente poderá mudar coisas no computador "
                           "sem perguntar antes.")
+_CONFIRM_CONTINUITY = ("Guardar o texto das conversas locais neste computador, sem criptografia? "
+                       "Pode ter dados sensíveis, e excluir depois não garante a remoção segura do "
+                       "disco. Nada vai para a nuvem.")
 _CONFIRM_LOCAL_WAKE = ("Ligar a ativação pela voz? O microfone fica ouvindo o tempo todo, só no "
                        "computador, para reconhecer o nome.")
 
@@ -108,6 +111,9 @@ OPTIONS: tuple = (
     Option("autonomous_mode", "memoria", "bool", "Autonomia local, com limites",
            "audio.json", "proxima_conversa", handler="app", attr="autonomous_mode",
            confirm=_CONFIRM_AUTONOMOUS, confirm_on="ligar"),
+    Option("continuity_enabled", "memoria", "bool",
+           "Guardar as conversas locais neste computador (texto simples)",
+           "sessao", "agora", confirm=_CONFIRM_CONTINUITY, confirm_on="ligar"),
     Option("local_wake_enabled", "ativacao", "bool", "Ativar pela voz, chamando pelo nome",
            "audio.json", "agora", handler="app", attr="local_wake_enabled",
            confirm=_CONFIRM_LOCAL_WAKE, confirm_on="ligar", effect=True),
@@ -211,7 +217,7 @@ GROUPS: tuple = (
 ACTIONS: dict = {
     "pipeline_test": ("conversa", False),
     "pick_credentials": ("conexoes", False),
-    "google_connect": ("conexoes", False),
+    "google_connect": ("conexoes", True),
     "google_disconnect": ("conexoes", False),
     "devices_refresh": ("voz", False),
     "mic_test": ("voz", False),
@@ -223,6 +229,10 @@ ACTIONS: dict = {
     "continuity_delete": ("memoria", True),
     "pick_file_root": ("permissoes", False),
     "open_data_folder": ("sistema", False),
+    "personality_reset": ("voce", False),
+    "weather_city_search": ("voce", True),
+    "weather_city_choose": ("voce", True),
+    "test_search": ("memoria", True),
 }
 
 _OPTION_INDEX = {opcao.key: opcao for opcao in OPTIONS}
@@ -337,3 +347,7 @@ def check_group(name, values):
         elif campo.required:
             raise ValueError("Campo obrigatório ausente.")
     return normalizado
+
+
+class NeedsConfirmation(Exception):
+    """Um módulo de seção pede confirmação da pessoa: a mensagem é a pergunta."""

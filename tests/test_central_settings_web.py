@@ -24,9 +24,13 @@ NEW_ASSETS = {
     "/settings_memoria.js": "text/javascript; charset=utf-8",
 }
 # Linha no formato fixo: { key: '...', kind: '...', label: '...', keywords: [...], hint: '...' },
+# e depois, se precisar, só estes extras: min, max, step (número) e choicesFrom, empty (texto).
 ROW = re.compile(r"^\s*\{\s*key:\s*'(?P<key>[a-z_]+)',\s*kind:\s*'(?P<kind>[a-z]+)',\s*"
                  r"label:\s*'(?P<label>(?:[^'\\]|\\.)*)',\s*keywords:\s*\[(?P<keywords>[^\]]*)\]"
-                 r"(?:,\s*hint:\s*'(?P<hint>(?:[^'\\]|\\.)*)')?\s*\},\s*$", re.M)
+                 r"(?:,\s*hint:\s*'(?P<hint>(?:[^'\\]|\\.)*)')?"
+                 r"(?P<extra>(?:,\s*[A-Za-z]+:\s*(?:'(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?))*)\s*\},\s*$", re.M)
+ROW_EXTRA = re.compile(r"([A-Za-z]+):\s*('(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?)")
+ROW_EXTRAS = {"min", "max", "step", "choicesFrom", "empty"}
 STRING = re.compile(r"'((?:[^'\\]|\\.)*)'")
 SECTION_ID = re.compile(r"^\s*id:\s*'([a-z]+)',\s*$", re.M)
 SECTION_TITLE = re.compile(r"^\s*title:\s*'((?:[^'\\]|\\.)*)',\s*$", re.M)
@@ -41,6 +45,97 @@ def fold(text):
     """Igual à busca da tela: sem acento e sem diferenciar maiúscula."""
     return "".join(char for char in unicodedata.normalize("NFD", text)
                    if unicodedata.category(char) != "Mn").lower()
+
+
+def _code(text, start=0):
+    """Índices de text fora de strings e de comentários // (para casar colchetes)."""
+    index, quote = start, None
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = None
+        elif char in "'\"`":
+            quote = char
+        elif text.startswith("//", index):
+            index = text.find("\n", index)
+            if index < 0:
+                return
+            continue
+        else:
+            yield index
+        index += 1
+
+
+def _closing(text, start):
+    """Índice do ] ou } que fecha o [ ou { de text[start]."""
+    depth = 0
+    for index in _code(text, start):
+        if text[index] in "[{":
+            depth += 1
+        elif text[index] in "]}":
+            depth -= 1
+            if depth == 0:
+                return index
+    raise AssertionError("colchete sem par no arquivo de seção")
+
+
+def _arrays(text, name):
+    """Cada array `name: [...]` do texto, como texto."""
+    found = []
+    for match in re.finditer(rf"\b{name}:\s*\[", text):
+        start = match.end() - 1
+        found.append(text[start:_closing(text, start) + 1])
+    return found
+
+
+def _objects(array):
+    """Os objetos {...} diretamente dentro de um array JS."""
+    found, index = [], 1
+    while True:
+        start = next((i for i in _code(array, index) if array[i] in "{]"), None)
+        if start is None or array[start] == "]":
+            return found
+        end = _closing(array, start)
+        found.append(array[start:end + 1])
+        index = end + 1
+
+
+def _name(text, prop):
+    match = re.search(rf"\b{prop}:\s*'([a-z_]+)'", text)
+    return match.group(1) if match else None
+
+
+def without_extras(source):
+    """O arquivo sem linhas de comentário e sem os arrays extras: a parte personalizada ({ mount })
+    é código livre, fora do formato."""
+    source = re.sub(r"^\s*//.*$", "", source, flags=re.M)
+    for array in _arrays(source, "extras"):
+        source = source.replace(array, "[]", 1)
+    return source
+
+
+def section_references(source):
+    """Grupos e campos de blocks; ações de actions (com ou sem input) e de lists[].itemActions."""
+    source = without_extras(source)
+    refs = {"groups": [], "fields": [], "max_lengths": {}, "actions": [], "item_actions": []}
+    for array in _arrays(source, "blocks"):
+        for block in _objects(array):
+            group = _name(block, "group")
+            refs["groups"].append(group)
+            for fields in _arrays(block, "fields"):
+                for field in _objects(fields):
+                    refs["fields"].append((group, _name(field, "name")))
+                    length = re.search(r"\bmaxLength:\s*(\d+)", field)
+                    refs["max_lengths"][refs["fields"][-1]] = int(length.group(1)) if length else None
+    for array in _arrays(source, "actions"):
+        refs["actions"] += [(_name(item, "action"), bool(re.search(r"\binput:\s*\{", item)))
+                            for item in _objects(array)]
+    for array in _arrays(source, "itemActions"):
+        refs["item_actions"] += [_name(item, "action") for item in _objects(array)]
+    return refs
 
 
 def section_file(path):
@@ -68,9 +163,14 @@ class SectionFilesTests(unittest.TestCase):
                 section = parsed["ids"][0]
                 self.assertEqual(path.stem, "settings_" + section)
                 self.assertIn(section, settings_schema.SECTIONS)
-                self.assertTrue(parsed["rows"], "o arquivo precisa ter pelo menos uma linha")
+                # Sem nenhum desses arrays é o esboço de uma fase que ainda não chegou (a tela mostra
+                # um cartão); com algum, precisa desenhar pelo menos um item.
+                if re.search(r"\b(?:rows|blocks|actions|lists|info|extras):", parsed["source"]):
+                    self.assertRegex(parsed["source"], r"\b(?:rows|blocks|actions|lists|info|extras):\s*\[\s*[{']",
+                                     "o arquivo precisa desenhar pelo menos um item")
                 # Toda linha com "key:" precisa estar no formato fixo (nenhuma escapa da regex).
-                self.assertEqual(len(re.findall(r"\{\s*key:", parsed["source"])), len(parsed["rows"]))
+                self.assertEqual(len(re.findall(r"\{\s*key:", without_extras(parsed["source"]))),
+                                 len(parsed["rows"]))
                 for row in parsed["rows"]:
                     with self.subTest(key=row["key"]):
                         option = settings_schema.option(row["key"])
@@ -78,6 +178,84 @@ class SectionFilesTests(unittest.TestCase):
                         self.assertEqual(option.section, section)
                         self.assertEqual(option.label, row["label"])
                         self.assertEqual(option.kind, row["kind"])
+                        extras = dict(ROW_EXTRA.findall(row["extra"] or ""))
+                        self.assertLessEqual(set(extras), ROW_EXTRAS, "extra desconhecido na linha")
+                        # A tela não pode aceitar um número que o servidor recusa.
+                        for prop, limit in (("min", option.minimum), ("max", option.maximum)):
+                            if prop in extras:
+                                self.assertEqual(limit, float(extras[prop]))
+
+    def assert_references_match_schema(self, source, section):
+        refs = section_references(source)
+        bare = without_extras(source)
+        # Nenhuma referência fica fora da estrutura que o teste lê.
+        self.assertEqual(len(re.findall(r"\bgroup:", bare)), len(refs["groups"]))
+        self.assertEqual(len(re.findall(r"\bname:", bare)), len(refs["fields"]))
+        self.assertEqual(len(re.findall(r"\baction:", bare)), len(refs["actions"]) + len(refs["item_actions"]))
+        # Sem subTest aqui: o teste do leitor espera o AssertionError dos exemplos errados.
+        for name in refs["groups"]:
+            grupo = settings_schema.group(name)
+            self.assertIsNotNone(grupo, f"grupo fora do esquema: {name}")
+            self.assertEqual(grupo.section, section, f"grupo de outra seção: {name}")
+        for group, field in refs["fields"]:
+            grupo = settings_schema.group(group)
+            self.assertIsNotNone(grupo, f"grupo fora do esquema: {group}")
+            campo = next((campo for campo in grupo.fields if campo.name == field), None)
+            self.assertIsNotNone(campo, f"campo fora do grupo {group}: {field}")
+            # Sem o maxLength certo o navegador deixa passar texto que o servidor recusa com 400,
+            # e a tela só consegue dizer que o pedido não chegou.
+            if campo.kind == "text" and campo.max_length:
+                self.assertEqual(campo.max_length, refs["max_lengths"][(group, field)],
+                                 f"maxLength de {group}.{field} igual ao max_length do esquema")
+        # Ação de item e ação com input vão com id; ação solta vai sem id (o servidor confere).
+        expected = [*refs["actions"], *[(name, True) for name in refs["item_actions"]]]
+        for name, takes_id in expected:
+            self.assertIn(name, settings_schema.ACTIONS, f"ação fora do esquema: {name}")
+            self.assertEqual((section, takes_id), settings_schema.ACTIONS[name], f"ação {name}: (seção, leva id)")
+        return refs
+
+    def test_blocks_actions_and_item_actions_match_the_schema_and_section(self):
+        for path in SECTION_FILES:
+            with self.subTest(file=path.name):
+                parsed = section_file(path)
+                self.assert_references_match_schema(parsed["source"], parsed["ids"][0])
+
+    def test_reference_parser_reads_every_new_type(self):
+        # Nenhuma seção usa os tipos novos ainda: o leitor é conferido num exemplo com todos eles.
+        # remove_knowledge_root e continuity_restore levam id: servem de exemplo de input texto e escolha.
+        sample = """export default {
+  id: 'memoria',
+  rows: [
+    { key: 'memory_enabled', kind: 'bool', label: 'Memória [entre] sessões', keywords: ['lembrar'], empty: 'Nada, ainda' },
+  ],
+  // Comentário com ' aspas e [colchetes] e action: 'nada'
+  blocks: [{ group: 'night_study', title: 'Estudo { noturno }', collapsed: true,
+    fields: [{ name: 'start', kind: 'text', label: 'Começa às', maxLength: 5 }, { name: 'web_topics', kind: 'text', multiline: true, maxLength: 2000, label: 'Temas' }] }],
+  actions: [
+    { action: 'reindex', label: 'Indexar agora' },
+    { action: 'pick_knowledge_root', label: 'Adicionar pasta', confirm: 'Abrir o seletor?' },
+    { action: 'remove_knowledge_root', label: 'Buscar', input: { kind: 'text', label: 'Texto', placeholder: 'ex.: contrato', maxLength: 200 } },
+    { action: 'continuity_restore', label: 'Escolher', input: { kind: 'choice', label: 'Escopo', choices: [{ value: 'leitura', label: 'Só leitura' }, { value: 'agenda', label: 'Agenda' }] } },
+  ],
+  lists: [{ from: 'knowledge.roots', title: 'Pastas', itemActions: [{ action: 'continuity_delete', label: 'Remover', confirm: 'Remover?' }] }],
+  info: [{ from: 'index.count', label: 'Documentos' }],
+  extras: ['wake', { mount(el, api) { el.textContent = 'oi'; api.send({ type: 'appearance', name: 'x', action: 'livre' }); }, update(settings) {} }],
+};"""
+        refs = self.assert_references_match_schema(sample, "memoria")
+        self.assertEqual(["night_study"], refs["groups"])
+        self.assertEqual([("night_study", "start"), ("night_study", "web_topics")], refs["fields"])
+        self.assertEqual([("reindex", False), ("pick_knowledge_root", False),
+                          ("remove_knowledge_root", True), ("continuity_restore", True)], refs["actions"])
+        self.assertEqual(["continuity_delete"], refs["item_actions"])
+        row = ROW.search(sample).groupdict()
+        self.assertEqual({"empty": "'Nada, ainda'"}, dict(ROW_EXTRA.findall(row["extra"])))
+        # Erros que o teste precisa pegar: ação de outra seção, ação solta que leva id, campo fora do grupo.
+        for wrong in ("{ action: 'open_data_folder', label: 'x' }", "{ action: 'continuity_delete', label: 'x' }"):
+            with self.assertRaises(AssertionError):
+                self.assert_references_match_schema(f"actions: [{wrong}],", "memoria")
+        for fields in ("{ name: 'model', kind: 'text' }", "{ name: 'start', kind: 'text' }"):
+            with self.assertRaises(AssertionError):
+                self.assert_references_match_schema(f"blocks: [{{ group: 'night_study', fields: [{fields}] }}],", "memoria")
 
     def test_rows_are_unique_across_sections(self):
         keys = [row["key"] for path in SECTION_FILES for row in section_file(path)["rows"]]
@@ -90,7 +268,7 @@ class SectionFilesTests(unittest.TestCase):
             "sistema": {"startup_enabled", "resident_enabled", "notifications_enabled",
                         "panel_on_top", "compact_on_top", "always_on_top"},
             "ativacao": {"local_wake_enabled", "wake_word_enabled"},
-            "memoria": {"memory_enabled", "autonomous_mode"},
+            "memoria": {"memory_enabled", "autonomous_mode", "continuity_enabled"},
         }
         for section, keys in expected.items():
             with self.subTest(section=section):

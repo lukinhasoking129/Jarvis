@@ -20,11 +20,12 @@ SELECTED = {"tts_backend": "voicestudio", "voicestudio": CONFIG}
 
 class CapturedSpeech:
     """Speech boundary only; construction never starts a thread or provider."""
-    def __init__(self, events, config, output_preference=None, *, signals=None):
+    def __init__(self, events, config, output_preference=None, *, signals=None, gain=None):
         self.events = events
         self.config = deepcopy(config)
         self.output_preference = deepcopy(output_preference)
         self.signals = signals
+        self.gain = gain
         self.generation = 1_000_000_001 + id(self)
         self.say = Mock(side_effect=self._say)
         self.stop = Mock(side_effect=self._stop)

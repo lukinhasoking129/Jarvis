@@ -122,7 +122,7 @@ class CentralSettingsCommandTests(unittest.TestCase):
         self.assertRejected({"type": "settings_action", "action": "remove_knowledge_root", "id": 0})
         self.assertRejected({"type": "settings_action", "action": "remove_knowledge_root", "id": -1})
         self.assertRejected({"type": "settings_action", "action": "remove_knowledge_root", "id": True})
-        self.assertRejected({"type": "settings_action", "action": "remove_knowledge_root", "id": "3"})
+        self.assertRejected({"type": "settings_action", "action": "remove_knowledge_root", "id": ""})
         self.assertRejected({"type": "settings_action", "action": "remove_knowledge_root", "id": 1.0})
         self.assertRejected({"type": "settings_action", "action": "remove_knowledge_root", "id": 3,
                              "extra": 1})

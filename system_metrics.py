@@ -9,6 +9,7 @@ import json
 import math
 import os
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -82,6 +83,51 @@ def _load_config():
     
     # Default to São Paulo
     return -23.55, -46.63, 'São Paulo, BR'
+
+
+def _config_path(path=None):
+    return Path(path) if path is not None else Path.home() / '.jarvis' / 'config.json'
+
+
+def load_location(path=None):
+    """Cidade do config.json (local_name, latitude, longitude), ou None se faltar ou estiver inválida."""
+    try:
+        with open(_config_path(path), 'r', encoding='utf-8') as f:
+            cfg = json.load(f)
+        if cfg.get('latitude') is None or cfg.get('longitude') is None:
+            return None
+        return {'local_name': cfg.get('local_name') or 'Local configurado',
+                'latitude': float(cfg['latitude']), 'longitude': float(cfg['longitude'])}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def save_location(local_name, latitude, longitude, path=None):
+    """Grava a cidade no config.json mantendo as outras chaves. Arquivo inválido não é sobrescrito."""
+    target = _config_path(path)
+    try:
+        cfg = json.loads(target.read_text(encoding='utf-8')) if target.exists() else {}
+    except (OSError, ValueError):
+        cfg = None
+    if not isinstance(cfg, dict):
+        raise ValueError('O arquivo ~/.jarvis/config.json está com erro e não foi alterado.')
+    cfg.update({'local_name': local_name, 'latitude': latitude, 'longitude': longitude})
+    tmp = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix='.config.', suffix='.tmp', dir=target.parent)
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+            f.write('\n')
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+        tmp = None
+    except OSError as exc:
+        raise ValueError('Não consegui gravar a cidade. Confira a pasta ~/.jarvis.') from exc
+    finally:
+        if tmp is not None:
+            Path(tmp).unlink(missing_ok=True)
 
 
 class _SourceBackoff:

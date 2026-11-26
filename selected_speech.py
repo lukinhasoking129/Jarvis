@@ -14,7 +14,7 @@ import time
 
 class SelectedSpeech:
     def __init__(self, events, config, output_preference=None, *, signals=None,
-                 provider_factory=None, player=None):
+                 provider_factory=None, player=None, gain=None):
         from local_providers.tts_voicestudio import validate_config
         self.config = validate_config(copy.deepcopy(config))
         self.events = events
@@ -22,6 +22,8 @@ class SelectedSpeech:
         self.signals = signals
         self._factory = provider_factory
         self._player = player
+        # Callable read per chunk, so a volume change applies to the next chunk.
+        self._gain = gain
         self._lock = threading.RLock()
         # Separate token domain from the legacy Speaker integer sequence.
         self.generation = 1_000_000_000 + time.monotonic_ns()
@@ -159,6 +161,7 @@ class SelectedSpeech:
                         if stop_event.is_set():
                             raise asyncio.CancelledError
                         key = f'selected:{id(self)}:{token}'
+                        volume = self._gain() if self._gain is not None else 1.0
                         def on_started():
                             with self._lock:
                                 if token != self.generation or self._closed or stop_event.is_set():
@@ -174,7 +177,8 @@ class SelectedSpeech:
                         task = asyncio.create_task(asyncio.to_thread(
                             player, wav, self.output_preference, stop_event,
                             on_started=on_started,
-                            on_level=on_level))
+                            on_level=on_level,
+                            gain=volume))
                         try:
                             result = await asyncio.shield(task)
                             if isinstance(result, dict) and result.get('cancelled'):

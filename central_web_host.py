@@ -109,6 +109,27 @@ def _settings_block(app):
                            'message': 'Configurações indisponíveis no momento.'}}
 
 
+def _device_name(app, attr):
+    """Nome do dispositivo salvo nas preferências ('' = padrão do sistema). Não enumera dispositivos."""
+    name = getattr(app, attr, None)
+    name = name.get('name') if isinstance(name, dict) else None
+    return _clip(name, 120) if isinstance(name, str) else ''
+
+
+def _conversation_block(app):
+    """Barra da conversa: id do modo desta sessão (None se desconhecido) e se há conversa ativa."""
+    mode = None
+    var = getattr(app, 'conversation_mode', None)
+    if var is not None:
+        try:
+            from assistente import CONVERSATION_MODE_IDS, conversation_mode_label
+            label = var.get()
+            mode = next((code for code in CONVERSATION_MODE_IDS if conversation_mode_label(code) == label), None)
+        except Exception:
+            mode = None
+    return {'mode': mode, 'active': settings_host.conversation_active(app)}
+
+
 def _on_top(app, name):
     """Uma janela 'sempre acima': só um False de verdade desliga; ausência ou erro vale ligado."""
     var = getattr(app, name, None)
@@ -232,8 +253,9 @@ def _visible_memory_keys(app, page):
     return {row['id']: candidates[row['id']] for row in rows}
 
 
+# "Configurar" do Estudo abre a seção Memória das Configurações na própria Central (D8).
 _HUB_OPEN = {'open_skills': 'configure_advanced', 'open_evolution': 'configure_evolution',
-             'open_study': 'configure_night_study', 'open_specialists': 'configure_specialists'}
+             'open_specialists': 'configure_specialists'}
 _HUB_TTL = 2.0
 
 
@@ -541,7 +563,9 @@ def snapshot(app):
                           'origin': r['origin']} for r in relations],
             'messages': list(app._central_messages), 'selected_key': workspace._selected_key,
             'activity': {'mode': mode, 'input_level': input_level, 'output_level': output,
-                         'output_meter_available': speaking and output > 0},
+                         'output_meter_available': speaking and output > 0,
+                         'input_device': _device_name(app, 'audio_preference'),
+                         'output_device': _device_name(app, 'output_preference')},
             'connection': str(_value(app, 'connection_label', 'Sessão Jarvis'))[:240],
             'status': str(_value(app, 'status', 'Pronto'))[:500],
             'total': page.total, 'page': page.page + 1, 'pages': page.pages,
@@ -567,6 +591,7 @@ def snapshot(app):
     result['wake'] = _wake_state(app)
     result['settings'] = _settings_block(app)
     result['hud'] = _hud_block(app)
+    result['conversation'] = _conversation_block(app)
     result['draft_push'] = getattr(app, '_central_draft_push', 0)
     
     # Bound encoded JSON, including escaped control characters/multi-byte text.
@@ -785,6 +810,16 @@ def _command(app, command):
             _hide_desktop(app)
     elif kind == 'stop':
         app.pause_conversation()
+    elif kind == 'conversation_mode':
+        # 5A: troca só nesta sessão, sem gravar em disco; o modo ao abrir fica nas Configurações.
+        if settings_host.conversation_active(app):
+            app.status.set('Encerre a conversa antes de trocar o modo.')
+        else:
+            from assistente import conversation_mode_label
+            app.conversation_mode.set(conversation_mode_label(command['mode']))
+        server = getattr(app, '_central_server', None)
+        if server is not None:
+            server.publish(snapshot(app))
     elif kind == 'link':
         # Authenticated human UI action; the HTTP schema keeps IDs as strict ints.
         receipt = {'sequence': app._central_relation_result['sequence'] + 1, 'ok': False,
@@ -914,7 +949,7 @@ def _command(app, command):
         if server is not None:
             server.publish(snapshot(app))
     elif kind == 'settings_action':
-        settings_host.run_action(app, command['action'], command.get('id'))
+        settings_host.run_action(app, command['action'], command.get('id'), command.get('confirmed', False))
         server = getattr(app, '_central_server', None)
         if server is not None:
             server.publish(snapshot(app))
@@ -933,6 +968,8 @@ def tick(app):
         except Exception:
             # Never return exception strings carrying credentials or filesystem paths.
             app.status.set('Não foi possível executar o comando da Central. Confira o painel.')
+    if settings_host.poll(app):
+        server.publish(snapshot(app))
     now = time.monotonic()
     # Tempo real: relê a lista de nós de tempos em tempos para que registros criados por outros
     # caminhos (aprendizado, memória, outra janela) apareçam sem precisar de comando. 0 desliga.

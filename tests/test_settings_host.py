@@ -78,6 +78,13 @@ def make_app(**overrides):
     return app
 
 
+def _empty_sections(*sections):
+    """Seções com módulo vazio: o teste não depende do que cada fase registrou."""
+    vazio = types.SimpleNamespace(OPTIONS={}, GROUPS={}, ACTIONS={}, snapshot=lambda app: {})
+    return mock.patch.dict(settings_host.SECTION_MODULES,
+                           dict.fromkeys(sections or settings_host.SECTION_MODULES, vazio))
+
+
 class SettingsHostTestCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -255,7 +262,8 @@ class StartupTests(SettingsHostTestCase):
 class RefusalTests(SettingsHostTestCase):
     def test_option_without_handler_says_not_yet(self):
         app = self.new_app()
-        result = settings_host.set_value(app, "speak_enabled", False)
+        with _empty_sections("voz"):
+            result = settings_host.set_value(app, "speak_enabled", False)
         self.assertFalse(result["ok"])
         self.assertEqual(result["message"],
                          "Esta opção ainda não muda pela Central. Use a janela antiga por enquanto.")
@@ -331,7 +339,8 @@ class GroupAndActionTests(SettingsHostTestCase):
         app = self.new_app()
         valores = {"idioma": "pt-BR", "tom": "calmo", "detalhe": "medio",
                    "diretrizes": "Seja breve.", "finalidade": "Ajudar no dia a dia."}
-        result = settings_host.apply_group(app, "personality", valores)
+        with _empty_sections("voce"):
+            result = settings_host.apply_group(app, "personality", valores)
         self.assertFalse(result["ok"])
         self.assertEqual(result["message"],
                          "Esta opção ainda não muda pela Central. Use a janela antiga por enquanto.")
@@ -344,7 +353,8 @@ class GroupAndActionTests(SettingsHostTestCase):
 
     def test_run_action_says_not_yet(self):
         app = self.new_app()
-        result = settings_host.run_action(app, "pipeline_test")
+        with _empty_sections("conversa"):
+            result = settings_host.run_action(app, "pipeline_test")
         self.assertFalse(result["ok"])
         self.assertEqual(result["message"],
                          "Esta opção ainda não muda pela Central. Use a janela antiga por enquanto.")
@@ -366,7 +376,8 @@ class SnapshotTests(SettingsHostTestCase):
     def test_open_snapshot_has_values_meta_and_lock(self):
         app = self.new_app(startup=FakeStartup(enabled=True))
         settings_host.view(app, True, "voce")
-        snap = settings_host.snapshot(app)
+        with _empty_sections():
+            snap = settings_host.snapshot(app)
         self.assertIs(snap["open"], True)
         self.assertEqual(snap["section"], "voce")
         expected_values = {o.key for o in settings_schema.OPTIONS if o.handler}

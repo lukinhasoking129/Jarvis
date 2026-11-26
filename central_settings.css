@@ -1,8 +1,9 @@
 @charset "UTF-8";
 /* Tela de Configurações da Central (central_settings.js). Usa as variáveis de central_web.css
-   (--accent, --bg, --panel, --line, --muted, --text, --font). Camada 50: acima do Hub (40) e abaixo
-   do Personalizar (60), que pode abrir por cima. A posição (top/left/width/height) vem do JS, que
-   mede #workspace: o cabeçalho continua visível nos dois modos. */
+   (--accent, --bg, --panel, --line, --muted, --text, --font). Camada 50: acima do Hub (40). O
+   Personalizar (nomes, cores e logo) mora nas seções Você e Aparência; o desenho dele está em
+   central_web.css (.ap-*). A posição (top/left/width/height) vem do JS, que mede #workspace: o
+   cabeçalho continua visível nos dois modos. */
 .settings-screen{position:fixed;z-index:50;top:77px;left:0;width:100%;height:calc(100dvh - 111px);display:flex;flex-direction:column;overflow:hidden;background:#080d16;color:var(--text);font-family:var(--font);font-size:13px;outline:none;
   --st-field:#08101b;--st-border:#2a4054;--st-border-hover:#3d5b75;--st-label:#dfe8f3;--st-hint:#8396ac;--st-error:#f4a3a3;--st-warn:#e9c897}
 :root[data-layout=panel] .settings-screen{border-radius:0 0 11px 11px}
@@ -64,8 +65,8 @@
 
 /* Uma linha por opção: texto à esquerda, controle à direita, estado embaixo. */
 .st-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"text control" "foot foot";column-gap:28px;padding:15px 0;border-bottom:1px solid var(--line)}
-.st-row::before{content:"";position:absolute;inset:0 -14px;border-radius:9px;background:color-mix(in srgb,var(--accent) 0%,transparent);pointer-events:none;transition:background-color .9s ease-out}
-.st-row.st-row-flash::before{background:color-mix(in srgb,var(--accent) 13%,transparent);transition:none}
+:is(.st-row,.st-action-line,.st-info-row)::before{content:"";position:absolute;inset:0 -14px;border-radius:9px;background:color-mix(in srgb,var(--accent) 0%,transparent);pointer-events:none;transition:background-color .9s ease-out}
+:is(.st-row,.st-action-line,.st-info-row).st-row-flash::before{background:color-mix(in srgb,var(--accent) 13%,transparent);transition:none}
 .st-row-sub{margin-left:22px}
 .st-row[data-kind=text]{grid-template-columns:minmax(0,1fr);grid-template-areas:"text" "control" "foot"}
 .st-row[data-kind=text] .st-control{margin-top:10px}
@@ -80,7 +81,7 @@ p.st-label{cursor:default}
 .st-status{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#97abc0}
 .st-status:empty{display:none}
 .st-status svg{width:13px;height:13px;stroke-width:2}
-.st-row[data-state=saved] .st-status{color:color-mix(in srgb,var(--accent) 72%,#fff)}
+:is(.st-row,.st-block)[data-state=saved] .st-status{color:color-mix(in srgb,var(--accent) 72%,#fff)}
 .st-dot{display:block;width:6px;height:6px;border-radius:50%;background:currentColor;animation:st-pulse 1s ease-in-out infinite alternate}
 @keyframes st-pulse{from{opacity:.35}to{opacity:1}}
 .st-note{margin:8px 0 0;font-size:11.5px;line-height:1.5;color:#a9bccd}
@@ -113,18 +114,64 @@ p.st-label{cursor:default}
 .st-row.is-loading .st-control::after{content:"";position:absolute;top:0;right:0;width:44px;height:22px;border-radius:999px;background:#131e2c}
 .st-row.is-loading[data-kind=choice] .st-control::after{width:min(290px,100%);height:36px;border-radius:8px}
 .st-row.is-loading[data-kind=text] .st-control::after{left:0;width:auto;height:36px;border-radius:8px}
+.st-row.is-loading:is([data-kind=number],[data-kind=integer]) .st-control::after{width:120px;height:36px;border-radius:8px}
 
 /* Botões. */
 .st-actions{display:flex;flex-wrap:wrap;gap:8px}
 .st-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:0 14px;border:1px solid #2e4a60;border-radius:8px;background:#101c2a;color:#d2e2ef;font-size:12px;white-space:nowrap;transition:background-color .14s,border-color .14s,color .14s,transform .08s}
-.st-button:hover:not(:disabled){background:#172839;border-color:#40627d;color:#fff}
-.st-button:active:not(:disabled){transform:translateY(1px)}
+.st-button:hover:not(:disabled,[aria-disabled=true]){background:#172839;border-color:#40627d;color:#fff}
+.st-button:active:not(:disabled,[aria-disabled=true]){transform:translateY(1px)}
 .st-button svg{width:14px;height:14px;stroke-width:1.7}
-.st-button:disabled{opacity:.55;cursor:default}
+.st-button:is(:disabled,[aria-disabled=true]){opacity:.55;cursor:default}
+.st-button[aria-busy=true]{opacity:.8}
 .st-button-primary{border-color:color-mix(in srgb,var(--accent) 70%,#000);background:color-mix(in srgb,var(--accent) 15%,#0b121d);color:color-mix(in srgb,var(--accent) 30%,#fff)}
-.st-button-primary:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 24%,#0b121d)}
+.st-button-primary:hover:not(:disabled,[aria-disabled=true]){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 24%,#0b121d)}
 .st-button-warn{border-color:#7a6038;background:#2a2113;color:#f4ddb8}
-.st-button-warn:hover:not(:disabled){border-color:#a07d48;background:#352a17;color:#fff3df}
+.st-button-warn:hover:not(:disabled,[aria-disabled=true]){border-color:#a07d48;background:#352a17;color:#fff3df}
+
+/* Tipos novos (Lote D): número, área de texto, bloco com Aplicar, botões de ação, listas e leitura. */
+.st-number{width:120px;padding:0 8px 0 11px;font-variant-numeric:tabular-nums}
+.st-textarea{display:block;height:auto;min-height:88px;padding:8px 11px;line-height:1.5;resize:vertical}
+.st-input[aria-invalid=true]{border-color:#8a4545}
+.st-row.is-unavailable .st-label{color:var(--st-hint)}
+.st-section-error{display:flex;align-items:flex-start;gap:8px;max-width:796px;margin:18px 44px 0;padding:10px 14px;border:1px solid #5a3434;border-radius:10px;background:color-mix(in srgb,#f4a3a3 6%,#0b121d);font-size:12px;line-height:1.45;color:var(--st-error)}
+.st-section-error svg{width:15px;height:15px;flex-shrink:0;margin-top:1px;stroke-width:1.8}
+.st-block{margin-top:24px;border:1px solid #22364a;border-radius:12px;background:#0b121d}
+.st-block-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;padding:0 14px 0 16px;border-radius:11px;cursor:pointer;list-style:none;font-size:13px;font-weight:600;color:var(--st-label);transition:background-color .14s}
+.st-block-summary::-webkit-details-marker{display:none}
+.st-block-summary:hover{background:#87c4e90a}
+.st-block-summary:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 90%,#000);outline-offset:-2px}
+.st-block-chevron{width:15px;height:15px;color:#7d92a8;stroke-width:1.7;transition:transform .18s}
+.st-block[open]>.st-block-summary{border-radius:11px 11px 0 0;border-bottom:1px solid var(--line)}
+.st-block[open]>.st-block-summary .st-block-chevron{transform:rotate(90deg)}
+.st-block-body{padding:0 16px 16px}
+.st-block.is-loading .st-block-body{opacity:.55}
+.st-block.is-unavailable{border-style:dashed}
+.st-block-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:16px}
+.st-action-line{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px 0}
+.st-action-line:first-child{padding-top:4px}
+.st-action-line:has(.st-action-field){align-items:flex-end}
+.st-action-field{display:flex;flex-direction:column;gap:4px;flex:0 1 290px;min-width:0}
+.st-action-field .st-hint{margin:0}
+.st-action-input{width:100%}
+.st-list-actions .st-action-field{flex-basis:200px}
+.st-extra{min-width:0}
+/* Extra que abre um assunto (título e avisos): a parte seguinte fica junto dele. Botão logo depois de um bloco também. */
+.st-extra-lead+.st-group,.st-block+.st-action-group{margin-top:10px}
+.st-action-msg{flex:1;min-width:180px;margin:0;font-size:11.5px;line-height:1.5;color:#a9bccd}
+.st-action-msg.is-error{color:var(--st-error)}
+.st-button .st-dot{width:5px;height:5px}
+.st-list{list-style:none;margin:6px 0 0;padding:0;border-top:1px solid var(--line)}
+.st-list-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:11px 0;border-bottom:1px solid var(--line)}
+.st-list-text{flex:1;min-width:0;font-size:12.5px;line-height:1.5;color:var(--st-label);overflow-wrap:anywhere}
+.st-list-actions{display:flex;flex-wrap:wrap;gap:6px}
+.st-list-item .st-action-msg{flex-basis:100%}
+.st-list-empty{margin:8px 0 0;padding:12px 14px;border:1px dashed #24384c;border-radius:10px;font-size:12px;line-height:1.5;color:var(--st-hint)}
+.st-info{margin:0}
+.st-info-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);column-gap:28px;padding:13px 0;border-bottom:1px solid var(--line)}
+.st-info-row dt{cursor:default}
+.st-info-value{margin:0;font-size:12.5px;line-height:1.45;color:#b9cde0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.st-hit{grid-template-columns:minmax(0,1fr)}
 
 /* Resultados da busca: "Seção › Opção" leva até a linha. */
 .st-results{margin-top:14px}
@@ -195,7 +242,7 @@ p.st-label{cursor:default}
 .settings-screen[data-columns="1"] .st-body{padding:0 12px 24px}
 .settings-screen[data-columns="1"] .st-group{margin-top:16px}
 .settings-screen[data-columns="1"] .st-row{column-gap:14px;padding:12px 0}
-.settings-screen[data-columns="1"] .st-row::before{inset:0 -8px}
+.settings-screen[data-columns="1"] :is(.st-row,.st-action-line,.st-info-row)::before{inset:0 -8px}
 .settings-screen[data-columns="1"] .st-row-sub{margin-left:12px}
 .settings-screen[data-columns="1"] .st-row[data-kind=choice]{grid-template-columns:minmax(0,1fr);grid-template-areas:"text" "control" "foot"}
 .settings-screen[data-columns="1"] .st-row[data-kind=choice] .st-control{margin-top:10px;justify-content:stretch}
@@ -207,3 +254,10 @@ p.st-label{cursor:default}
 .settings-screen[data-columns="1"] .st-confirm-card{padding:16px}
 .settings-screen[data-columns="1"] .st-confirm-actions{margin-top:16px}
 .settings-screen[data-columns="1"] .st-confirm-actions .st-button{flex:1}
+.settings-screen[data-columns="1"] .st-section-error{margin:10px 12px 0;padding:8px 10px}
+.settings-screen[data-columns="1"] .st-block{margin-top:16px}
+.settings-screen[data-columns="1"] .st-block-summary{min-height:44px;padding:0 10px 0 12px}
+.settings-screen[data-columns="1"] .st-block-body{padding:0 12px 12px}
+.settings-screen[data-columns="1"] .st-info-row{grid-template-columns:minmax(0,1fr);row-gap:3px;padding:11px 0}
+.settings-screen[data-columns="1"] .st-action-msg{min-width:0;flex-basis:100%}
+.settings-screen[data-columns="1"] .st-action-field{flex-basis:100%}
