@@ -232,8 +232,12 @@ class WebLayoutAppTests(unittest.TestCase):
                 return actual_set_layout(target, mode)
 
             now = [2000.0]
+            # Only command-driven effects are under test here; the timer-driven node
+            # re-read ("tempo real") is disabled via its documented switch and covered
+            # by test_owner_tick_auto_refresh_rereads_nodes_only_while_visible_per_interval.
             with self.unopened_transport(app) as (server, _, _, launch), \
-                    patch.object(bridge.time, 'monotonic', side_effect=lambda: now[0]):
+                    patch.object(bridge.time, 'monotonic', side_effect=lambda: now[0]), \
+                    patch.object(bridge, 'AUTO_REFRESH_SECONDS', 0):
                 bridge.open_central(app)
                 lease = (app._central_window_active, app._central_presence_at,
                          app._central_focus_sequence, app._central_departure_at,
@@ -286,6 +290,37 @@ class WebLayoutAppTests(unittest.TestCase):
                 self.assertEqual(server.drain_commands(), [])
                 launch.assert_called_once()
                 self.assertEqual(host.runtimes, [])
+
+    def test_owner_tick_auto_refresh_rereads_nodes_only_while_visible_per_interval(self):
+        with self.host() as host:
+            app = host.app
+            self.finish_read(app)
+            interval = bridge.AUTO_REFRESH_SECONDS
+            self.assertGreater(interval, 0)
+            # Start far from any real monotonic stamp a previous owner tick may have left.
+            now = [bridge.time.monotonic() + 1000.0]
+            with self.unopened_transport(app), \
+                    patch.object(bridge.time, 'monotonic', side_effect=lambda: now[0]), \
+                    patch.object(app.workspace, 'refresh_nodes') as refresh:
+                self.assertIs(bridge.open_central(app), True)
+                refresh.assert_not_called()  # opening alone never re-reads
+                bridge.tick(app)
+                refresh.assert_called_once_with()  # first visible owner tick re-reads
+                now[0] += interval / 2
+                bridge.tick(app)
+                refresh.assert_called_once_with()  # never more than once per interval
+                now[0] += interval / 2
+                bridge.tick(app)
+                self.assertEqual(refresh.call_count, 2)
+                with patch.object(bridge, 'AUTO_REFRESH_SECONDS', 0):
+                    now[0] += interval
+                    bridge.tick(app)
+                self.assertEqual(refresh.call_count, 2)  # 0 disables the timer
+                app._central_window_active = False
+                now[0] += interval
+                bridge.tick(app)
+                self.assertEqual(refresh.call_count, 2)  # hidden Central never re-reads
+            self.assertEqual(host.runtimes, [])
 
     def test_explicit_panel_command_opens_settings_not_legacy_chat_or_web_layout(self):
         with self.host() as host:

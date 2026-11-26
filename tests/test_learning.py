@@ -114,6 +114,21 @@ class LearningTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM learning_proposals").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM learning_revisions").fetchone()[0], 1)
 
+    def test_wait_keeps_proposal_pending_and_reviewable_but_out_of_unseen_list(self):
+        args = self.proposal()
+        receipt = self.inbox.propose(args, args["conteudo"])
+        proposal_id = receipt["proposal_id"]
+        self.assertEqual([item["id"] for item in self.inbox.pending(unseen_only=True)], [proposal_id])
+        self.inbox.acknowledge(proposal_id)
+        still_pending = self.inbox.pending()
+        self.assertEqual(len(still_pending), 1)
+        self.assertEqual(still_pending[0]["id"], proposal_id)
+        self.assertEqual(still_pending[0]["acknowledged"], 1)
+        self.assertEqual(self.inbox.pending(unseen_only=True), [])
+        self.inbox.review(proposal_id, True)
+        self.assertEqual(self.inbox.pending(), [])
+        self.assertIn("respostas curtas", self.memory.context_for_prompt("Estilo"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -361,6 +361,10 @@ class MemoryStore:
     def connect(self):
         db = sqlite3.connect(str(self.path), timeout=10, factory=ClosingConnection)
         db.row_factory = sqlite3.Row
+        # Large ORDER BY listings overflow the sorter cache and would spill to a file in
+        # the OS temp dir, which a Low-integrity process (or a missing TEMP) cannot create:
+        # "unable to open database file". Keep transient sort data in memory instead.
+        db.execute("PRAGMA temp_store=MEMORY")
         return db
 
     @staticmethod

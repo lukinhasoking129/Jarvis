@@ -855,6 +855,28 @@ class CentralWebHostTests(unittest.TestCase):
             self.assertEqual((len(last['nodes']), last['page']), (1, 2))
             self.assertEqual(host.runtimes, [])
 
+    def test_wait_hides_modal_proposal_but_keeps_proposal_node_on_graph(self):
+        with self.host() as host:
+            app = host.app
+            _, proposal = self.seed(app)
+            proposal_id = proposal['proposal_id']
+            state = bridge.snapshot(app)
+            self.assertEqual(state['node_proposal']['id'], proposal_id)
+            with self.transport(app) as server:
+                self.enqueue_from_worker(server, [
+                    {'type': 'node_proposal_approve', 'proposal_id': proposal_id, 'action': 'wait'}])
+                bridge.tick(app)
+                with app.memory.connect() as db:
+                    row = db.execute('SELECT status, acknowledged FROM learning_proposals WHERE id=?',
+                                     (proposal_id,)).fetchone()
+                self.assertEqual(tuple(row), ('pending', 1))
+                app.workspace.refresh_nodes()
+                self.finish_read(app)
+                state = bridge.snapshot(app)
+                self.assertIsNone(state.get('node_proposal'))
+                self.assertIn(f'proposta:{proposal_id}', {node['key'] for node in state['nodes']})
+            self.assertEqual(host.runtimes, [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -382,10 +382,14 @@ class LearningInbox:
         db.execute("DELETE FROM learning_revisions WHERE id NOT IN "
                    "(SELECT id FROM learning_revisions ORDER BY id DESC LIMIT ?)", (self.MAX_TERMINAL,))
 
-    def pending(self):
+    def pending(self, *, unseen_only=False):
+        """Por padrão traz todas as pendentes, inclusive as que o usuário mandou aguardar;
+        unseen_only=True traz só as que o modal ainda não mostrou."""
+        sql = "SELECT * FROM learning_proposals WHERE status='pending'"
+        if unseen_only:
+            sql += " AND acknowledged=0"
         with self.memory.connect() as db:
-            rows = db.execute("SELECT * FROM learning_proposals WHERE status='pending' AND acknowledged=0 ORDER BY id LIMIT ?",
-                              (self.MAX_PENDING,)).fetchall()
+            rows = db.execute(sql + " ORDER BY id LIMIT ?", (self.MAX_PENDING,)).fetchall()
         return [dict(row) for row in rows]
 
     def history_for(self, memory_id, limit=20):
@@ -432,7 +436,7 @@ class LearningInbox:
         return {"ok": True, "approved": approve}
 
     def acknowledge(self, identifier):
-        """Mark a pending proposal as acknowledged (user chose 'wait') without changing status."""
+        """Aguardar: o modal não reabre sozinho; a proposta continua em pending() para a teia e a janela de revisão."""
         if type(identifier) is not int:
             raise MemoryError("Identificador inválido.")
         with self.memory.connect() as db:
