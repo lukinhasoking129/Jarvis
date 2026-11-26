@@ -1,8 +1,10 @@
 'use strict';
 const SIZES = Object.freeze({ central: [1280, 800], panel: [420, 560], compact: [112, 112] });
 function clamp(value, min, max) { return Math.min(Math.max(value, min), Math.max(min, max)); }
-function dimensions(layout, menuOpen, area) {
-  const size = layout === 'compact' && menuOpen ? [240, 360] : SIZES[layout];
+function dimensions(layout, menuOpen, area, bubble = false) {
+  // Menu aberto tem prioridade sobre o balão; os dois são estados do Compacto.
+  const size = layout === 'compact' && menuOpen ? [240, 360]
+    : layout === 'compact' && bubble ? [240, 220] : SIZES[layout];
   if (!size) throw new Error('Invalid presentation');
   return { width: Math.min(size[0], area.width), height: Math.min(size[1], area.height) };
 }
@@ -12,8 +14,8 @@ function clampBounds(bounds, area) {
     y: Math.round(clamp(bounds.y, area.y, area.y + area.height - height)),
     width: Math.round(width), height: Math.round(height) };
 }
-function floatingBounds(layout, menuOpen, area, anchor) {
-  const size = dimensions(layout, menuOpen, area);
+function floatingBounds(layout, menuOpen, area, anchor, bubble = false) {
+  const size = dimensions(layout, menuOpen, area, bubble);
   const right = anchor ? anchor.right : area.x + area.width - 24;
   const bottom = anchor ? anchor.bottom : area.y + area.height - 24;
   return clampBounds({ x: right - size.width, y: bottom - size.height, ...size }, area);
@@ -26,8 +28,10 @@ function centerBounds(area, remembered) {
 }
 function validatePresentation(value) {
   return value && typeof value === 'object' && !Array.isArray(value)
-    && Object.keys(value).every(key => key === 'layout' || key === 'menuOpen')
-    && Object.hasOwn(SIZES, value.layout) && typeof value.menuOpen === 'boolean';
+    && Object.keys(value).every(key => key === 'layout' || key === 'menuOpen' || key === 'onTop' || key === 'bubble')
+    && Object.hasOwn(SIZES, value.layout) && typeof value.menuOpen === 'boolean'
+    && (!Object.hasOwn(value, 'onTop') || typeof value.onTop === 'boolean')
+    && (!Object.hasOwn(value, 'bubble') || typeof value.bubble === 'boolean');
 }
 // Horizontal one-pixel strips make a native circular/rounded hit-test region:
 // transparent corners never intercept clicks on the windows underneath.

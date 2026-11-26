@@ -31,6 +31,22 @@ test('presentation only accepts strict layout and bool menuOpen', () => {
     assert.equal(Boolean(geo.validatePresentation(value)),false);
   assert.equal(geo.validatePresentation({layout:'compact',menuOpen:true}),true);
 });
+test('presentation accepts optional onTop and bubble booleans only', () => {
+  assert.equal(geo.validatePresentation({layout:'compact',menuOpen:false,bubble:true}),true);
+  assert.equal(geo.validatePresentation({layout:'panel',menuOpen:false,onTop:false}),true);
+  for (const value of [{layout:'panel',menuOpen:false,onTop:1},{layout:'compact',menuOpen:false,bubble:'sim'},
+    {layout:'panel',menuOpen:false,url:'evil'}])
+    assert.equal(Boolean(geo.validatePresentation(value)),false);
+});
+test('compact bubble is 240x220 and keeps the orb bottom-right corner', () => {
+  const orb = geo.floatingBounds('compact', false, area);
+  const anchor = {right:orb.x+orb.width,bottom:orb.y+orb.height};
+  const bubble = geo.floatingBounds('compact', false, area, anchor, true);
+  assert.equal(bubble.width,240); assert.equal(bubble.height,220);
+  assert.equal(bubble.x+240,anchor.right); assert.equal(bubble.y+220,anchor.bottom);
+  assert.deepEqual(geo.dimensions('compact',false,area,true),{width:240,height:220});
+  assert.deepEqual(geo.dimensions('compact',true,area,true),{width:240,height:360}); // menu tem prioridade
+});
 test('native shape removes transparent circular/rounded corners', () => {
   const circle=geo.shapeFor(112,112,true), round=geo.shapeFor(420,560,false);
   assert.equal(circle.length,112); assert.ok(circle[0].x>40); assert.equal(circle[56].width,112);
@@ -50,6 +66,7 @@ test('preload exposes only the narrow immutable bridge', () => {
     require:name=>{assert.equal(name,'electron');return electron;}});
   assert.deepEqual(Object.keys(bridge).sort(),['apiVersion','features','setPresentation','minimize','maximizeToggle','hide','show','close','moveBy','resizeBegin','resizeEnd','getState'].sort());
   assert.ok(Object.isFrozen(bridge)); assert.ok(Object.isFrozen(bridge.features));
+  assert.equal(bridge.features.onTopOption,true); assert.equal(bridge.features.bubble,true);
   bridge.setPresentation({layout:'panel',menuOpen:false}); bridge.show();
   assert.equal(calls[0][0],'jarvis-window'); assert.equal(calls[0][1],'setPresentation');
   assert.equal(calls[1][1],'show');
@@ -62,7 +79,7 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
   let appUserModelId;
   app.setAppUserModelId=id=>{appUserModelId=id;};
   let instance, creates=0, ipc, requestFilter, permissionRequest, permissionCheck, devicePermission;
-  let ownerProbe, ownerDead=false, quitCalled=false;
+  let ownerProbe, ownerDead=false, ownerEperm=false, quitCalled=false;
   app.quit=()=>{quitCalled=true;};
   class Window extends EventEmitter {
     constructor(options){super();creates++; instance=this;this.options=options;this.bounds={x:options.x,y:options.y,width:options.width,height:options.height};
@@ -91,6 +108,7 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
     process:{argv:['runtime','--jarvis-url=http://127.0.0.1:43210/#token='+'a'.repeat(43),'--jarvis-owner-pid=456'],
       env:{},versions:{electron:'0',node:process.versions.node},on:()=>{},
       platform:'win32',pid:99,kill:(pid,signal)=>{assert.equal(pid,456);assert.equal(signal,0);
+        if(ownerEperm){const error=new Error('denied');error.code='EPERM';throw error;}
         if(ownerDead){const error=new Error('gone');error.code='ESRCH';throw error;}}},
     setTimeout:()=>1,clearTimeout:()=>{},setInterval:(callback,ms)=>{assert.equal(ms,1000);ownerProbe=callback;return 1;},
     clearInterval:()=>{},});
@@ -132,6 +150,27 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
   const restored=ipc(event,'setPresentation',{layout:'central',menuOpen:false});
   assert.deepEqual(restored.bounds,central.bounds);assert.equal(restored.alwaysOnTop,false);
   assert.throws(()=>ipc(event,'moveBy',{dx:1,dy:1}),/inválido/);
+  assert.equal(central.features.onTopOption,true);assert.equal(central.features.bubble,true);
+  // onTop: o painel respeita o pedido; a Central nunca fica no topo.
+  const panelOff=ipc(event,'setPresentation',{layout:'panel',menuOpen:false,onTop:false});
+  assert.equal(panelOff.alwaysOnTop,false);assert.equal(panelOff.onTop,false);
+  const panelOn=ipc(event,'setPresentation',{layout:'panel',menuOpen:false});
+  assert.equal(panelOn.alwaysOnTop,true);assert.equal(panelOn.onTop,true);
+  const centralOnTop=ipc(event,'setPresentation',{layout:'central',menuOpen:false,onTop:true});
+  assert.equal(centralOnTop.alwaysOnTop,false);assert.equal(centralOnTop.onTop,true);
+  // balão do Compacto: 240x220 no mesmo canto inferior direito do orbe.
+  const orb=ipc(event,'setPresentation',{layout:'compact',menuOpen:false});
+  assert.equal(orb.bounds.width,112);assert.equal(orb.shape,'circle');
+  const bubble=ipc(event,'setPresentation',{layout:'compact',menuOpen:false,bubble:true});
+  assert.equal(bubble.bounds.width,240);assert.equal(bubble.bounds.height,220);
+  assert.equal(bubble.bounds.x+240,orb.bounds.x+112);assert.equal(bubble.bounds.y+220,orb.bounds.y+112);
+  assert.equal(bubble.bubble,true);assert.equal(bubble.menuOpen,false);assert.equal(bubble.shape,'compact-menu+circle');
+  assert.ok(instance.shape.length>0);
+  assert.equal(ipc(event,'resizeBegin',{edge:'se'}),false); // balão não redimensiona
+  const orbAgain=ipc(event,'setPresentation',{layout:'compact',menuOpen:false});
+  assert.equal(orbAgain.bounds.width,112);assert.equal(orbAgain.bubble,false);assert.equal(orbAgain.shape,'circle');
+  // dono: EPERM = processo existe de outro usuário, conta como vivo
+  ownerEperm=true;ownerProbe();assert.equal(quitCalled,false);ownerEperm=false;
   ownerProbe();assert.equal(quitCalled,false);
   ownerDead=true;ownerProbe();assert.equal(quitCalled,true);
 });

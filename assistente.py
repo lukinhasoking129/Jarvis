@@ -147,6 +147,8 @@ class App:
         self.saved_resident_enabled = True
         self.saved_local_wake_enabled = False
         self.saved_always_on_top = False
+        self.saved_panel_on_top = True
+        self.saved_compact_on_top = True
         self.saved_compact_mode = False
         self.saved_vision_scope = "main"
         self.saved_private_windows = "Bitwarden, KeePass, 1Password, Gerenciador de Senhas"
@@ -195,6 +197,10 @@ class App:
                     self.saved_local_wake_enabled = value["local_wake_enabled"]
                 if isinstance(value.get("always_on_top"), bool):
                     self.saved_always_on_top = value["always_on_top"]
+                if isinstance(value.get("panel_on_top"), bool):
+                    self.saved_panel_on_top = value["panel_on_top"]
+                if isinstance(value.get("compact_on_top"), bool):
+                    self.saved_compact_on_top = value["compact_on_top"]
                 if isinstance(value.get("compact_mode"), bool):
                     self.saved_compact_mode = value["compact_mode"]
                 # Versões anteriores usavam apenas a janela ativa por padrão. A migração
@@ -262,6 +268,8 @@ class App:
         self.resident_enabled = tk.BooleanVar(value=self.saved_resident_enabled)
         self.local_wake_enabled = tk.BooleanVar(value=self.saved_local_wake_enabled)
         self.always_on_top = tk.BooleanVar(value=self.saved_always_on_top)
+        self.panel_on_top = tk.BooleanVar(value=self.saved_panel_on_top)
+        self.compact_on_top = tk.BooleanVar(value=self.saved_compact_on_top)
         self.compact_mode = tk.BooleanVar(value=self.saved_compact_mode)
         self.vision_scope = tk.StringVar(value=self.saved_vision_scope)
         self.private_windows = tk.StringVar(value=self.saved_private_windows)
@@ -2234,6 +2242,8 @@ class App:
                         "resident_enabled": self.resident_enabled.get(),
                         "local_wake_enabled": self.local_wake_enabled.get(),
                         "always_on_top": self.always_on_top.get(),
+                        "panel_on_top": self.panel_on_top.get(),
+                        "compact_on_top": self.compact_on_top.get(),
                         "compact_mode": self.compact_mode.get(),
                         "vision_scope": self.vision_scope.get(),
                         "vision_scope_v2": True,

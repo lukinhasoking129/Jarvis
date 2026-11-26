@@ -329,7 +329,7 @@ async def scenario(host, server, port, process, fixture, report):
         captures.append(await page.capture('central_teia.png'))
 
         selected = f"memoria:{fixture['ids'][0]}"
-        await page.evaluate(f"[...document.querySelectorAll('.node-item')].find(e=>e.dataset.key==={json.dumps(selected)}).click()")
+        await page.evaluate(f"[...document.querySelectorAll('.tree-node')].find(e=>e.dataset.key==={json.dumps(selected)}).querySelector(':scope > .tree-item').click()")
         await page.wait(f"{DIAG}.selected==={json.dumps(selected)} && !document.getElementById('detailPanel').hidden", root)
         selected_diag = await page.evaluate(DIAG)
         expected_links = [r for r in fixture['relations'] if selected in (r['source_key'], r['target_key'])]
@@ -398,13 +398,14 @@ async def scenario(host, server, port, process, fixture, report):
         report['actual_pointer_orbit'] = orbit_checks
 
         # One renderer/session, preserved selection and geometry across all modes.
-        await page.evaluate(f"[...document.querySelectorAll('.node-item')].find(e=>e.dataset.key==={json.dumps(selected)}).click()")
+        await page.evaluate(f"[...document.querySelectorAll('.tree-node')].find(e=>e.dataset.key==={json.dumps(selected)}).querySelector(':scope > .tree-item').click()")
         await page.wait(f"{DIAG}.selected==={json.dumps(selected)}", root)
         async def mode(name):
             current = await page.evaluate(DIAG)
             if current['layout'] != name:
                 if current['layout'] == 'compact':
-                    await page.evaluate("document.getElementById('compactOrbButton').click()")
+                    # Clique direito (contextmenu) abre o menu; o clique esquerdo agora fala.
+                    await page.evaluate("document.getElementById('compactOrbButton').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))")
                     await page.wait(f"{DIAG}.compactMenuOpen", root)
                     await page.evaluate(f"document.getElementById('{name}Menu').click()")
                 else:
@@ -530,7 +531,12 @@ def main():
               'limitations': ['Synthetic isolated facts, not personal data or semantic inference.', 'SwiftShader software WebGL, not physical GPU benchmark.', 'No model inference, microphone, speaker, native tray delivery or public network.', 'Popup images are optional actual PrintWindow captures; never desktop capture.']}
     original = socket.socket.connect, socket.getaddrinfo, socket.create_connection
     try:
-        exe = native_wrapper.deploy_native_hud()
+        # deploy_native_hud() só sincroniza os .cjs e devolve Central.bat (abre o assistente inteiro).
+        # O validador precisa do electron.exe direto, com o mesmo argv de native_wrapper._start_electron.
+        native_wrapper.deploy_native_hud()
+        exe = native_wrapper.ELECTRON_BUILD_DIR / 'node_modules' / 'electron' / 'dist' / 'electron.exe'
+        if not exe.is_file():
+            raise FileNotFoundError('electron.exe ausente em electron_build/node_modules/electron/dist; rode npm ci em electron_build')
         with AdvancedAppStartupTests().host() as host, tempfile.TemporaryDirectory(prefix='jarvis-graph-notices-') as profile:
             app, root = host.app, host.root
             with patch.object(socket.socket, 'connect', original[0]), patch.object(socket, 'getaddrinfo', original[1]), patch.object(socket, 'create_connection', original[2]):
@@ -548,7 +554,9 @@ def main():
                 with socket.socket() as probe:
                     probe.bind(('127.0.0.1', 0))
                     port = probe.getsockname()[1]
-                args = [str(exe), '--jarvis-url=' + server.url, '--user-data-dir=' + profile,
+                # Mesmo argv de native_wrapper._start_electron: o caminho do app vem logo após o exe.
+                args = [str(exe), str(native_wrapper.ELECTRON_BUILD_DIR), '--no-sandbox', '--in-process-gpu',
+                        '--user-data-dir=' + profile, '--jarvis-url=' + server.url,
                         '--remote-debugging-port=' + str(port), '--remote-debugging-address=127.0.0.1',
                         '--disable-background-networking', '--disable-component-update',
                         '--use-gl=angle', '--use-angle=swiftshader']

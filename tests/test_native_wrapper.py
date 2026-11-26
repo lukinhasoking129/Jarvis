@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import native_wrapper as wrapper
 
 ORIGINAL_BRANDED_EXE = wrapper._branded_exe
+ORIGINAL_LAUNCH_SEA = wrapper._launch_sea
 
 URL = 'http://127.0.0.1:43123/#token=' + 'a' * 43
 
@@ -221,6 +222,8 @@ class NativeHUDTests(unittest.TestCase):
             for name in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH'):
                 self.assertNotIn(name, options['env'])
             self.assertEqual(options['env']['JARVIS_HUD_URL'], URL)
+            # O Python que abre a Central é o dono: o vigia do HUD fecha junto com ele.
+            self.assertEqual(options['env']['JARVIS_HUD_OWNER_PID'], str(os.getpid()))
             self.assertEqual(options['env']['KEEP_ME'], 'yes')
             self.assertEqual(os.environ['JARVIS_HUD_URL'], 'stale credential')
             self.assertEqual(os.environ['ELECTRON_RUN_AS_NODE'], '1')
@@ -231,6 +234,16 @@ class NativeHUDTests(unittest.TestCase):
         self.sea.assert_not_called()
         self.assertEqual(self.sleep.call_count, 15)
         self.assert_no_token_on_disk()
+
+    def test_legacy_sea_env_never_carries_owner_pid(self):
+        wrapper.NATIVEFIER_EXE.write_bytes(b'legacy exe fixture')
+        wrapper.NATIVEFIER_JSON.write_text('{"name":"legacy"}', encoding='utf-8')
+        process = Mock()
+        process.poll.return_value = None
+        with patch.dict(os.environ, {'JARVIS_HUD_OWNER_PID': '999'}), \
+             patch.object(wrapper.subprocess, 'Popen', return_value=process) as launch:
+            self.assertIs(ORIGINAL_LAUNCH_SEA(URL), process)
+        self.assertNotIn('JARVIS_HUD_OWNER_PID', launch.call_args.kwargs['env'])
 
     def test_launch_errors_are_sanitized_including_mocked_legacy_oserror(self):
         with patch.object(wrapper.subprocess, 'Popen', side_effect=OSError(URL)), \

@@ -435,7 +435,7 @@ to{opacity:1;transform:translateY(0)}
 .compact-orb-button{position:absolute;inset:0;border-radius:50%;z-index:8;touch-action:none;cursor:grab;-webkit-app-region:no-drag}
 .compact-orb-button:active{cursor:grabbing}
 .compact-orb-button:focus-visible{outline-offset:-2px;background:color-mix(in srgb,color-mix(in srgb,var(--accent) 95%,#fff) 5%,transparent)}
-.compact-menu{position:fixed;right:0;top:0;width:240px;height:232px;max-height:calc(100dvh - 128px);overflow-y:auto;z-index:20;padding:9px 12px 8px;border:1px solid #37546b;border-radius:11px;background:#0c1523fa;box-shadow:0 8px 24px #0008;scrollbar-width:thin}
+.compact-menu{position:fixed;right:0;top:0;width:240px;height:232px;max-height:calc(100dvh - 128px);overflow-y:auto;z-index:20;padding:9px 12px 8px;border:1px solid #37546b;border-radius:16px;background:#0c1523fa;box-shadow:0 8px 24px #0008;scrollbar-width:thin}
 .compact-menu header{display:flex;justify-content:space-between;align-items:center;margin-bottom:3px}
 .compact-menu header strong{font-size:11px;letter-spacing:2px;color:#b8dae9}
 .compact-menu header button{width:26px;height:26px;font-size:20px;color:#a6bdce}
@@ -510,9 +510,17 @@ to{opacity:1;transform:translateY(0)}
 :root[data-layout=compact] .workspace{display:block;position:static;width:100%;height:100%;margin:0;min-width:0}
 :root[data-layout=compact] .observatory{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(100vmin,220px);height:min(100vmin,220px);min-height:0;background:none;overflow:visible}
 :root[data-layout=compact] .viewport{position:absolute;inset:0;width:100%;height:100%;min-height:0;border-radius:50%;isolation:isolate}
-/* Menu aberto: a janela vira 240x360 e a orbe fica no canto inferior direito (recorte de native_hud/geometry.cjs, compactMenuShape), abaixo do menu (top:0, height:232px). */
-:root[data-layout=compact][data-compact-menu-open=true] .observatory{right:0;bottom:0;top:auto;left:auto;transform:none;width:min(112px,100vw,100vh);height:min(112px,100vw,100vh)}
-:root[data-layout=compact][data-compact-menu-open=true] .viewport{inset:0;width:100%;height:100%}
+/* Menu aberto (240x360) ou balão (240x220): a orbe fica no canto inferior direito, 112x112, como no
+   recorte de native_hud/geometry.cjs (compactMenuShape); o menu (232 px) ou o balão (92 px) fica em cima. */
+:root[data-layout=compact]:is([data-compact-menu-open=true],[data-compact-bubble=true]) .observatory{right:0;bottom:0;top:auto;left:auto;transform:none;width:min(112px,100vw,100vh);height:min(112px,100vw,100vh)}
+:root[data-layout=compact]:is([data-compact-menu-open=true],[data-compact-bubble=true]) .viewport{inset:0;width:100%;height:100%}
+/* 4A: balão da resposta não falada. Escondido, fica transparente e vazio, mas continua na árvore
+   de acessibilidade: assim a região viva já existe quando o texto chega e é anunciada. */
+.compact-bubble{display:none}
+:root[data-layout=compact] .compact-bubble{position:fixed;top:0;right:0;z-index:20;display:flex;align-items:center;width:min(240px,100vw);height:92px;padding:10px 14px;border:1px solid #37546b;border-radius:16px;background:#0c1523fa;color:#dbe8f2;cursor:pointer;opacity:0;pointer-events:none;transform:translateY(3px);transition:opacity .16s ease,transform .16s ease;-webkit-app-region:no-drag;app-region:no-drag}
+:root[data-layout=compact] .compact-bubble[data-visible=true]{opacity:1;pointer-events:auto;transform:none}
+.compact-bubble:hover{border-color:#4d7290}
+.compact-bubble p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;margin:0;overflow:hidden;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 :root[data-layout=compact] #scene{border-radius:50%}
 :root[data-layout=compact] .webgl-error{top:14px;left:8px;right:8px;padding:5px;pointer-events:none}
 :root[data-layout=compact] .webgl-error strong{font-size:9px}
@@ -661,6 +669,17 @@ to{opacity:1;transform:translateY(0)}
 .appearance-button{display:grid;place-items:center;color:#8faec8}
 .appearance-button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .appearance-button:hover{background:#30455c66;color:var(--accent-light,var(--accent))}
+/* 3A: alfinete do Painel (só no layout panel e com o recurso da ponte). Em pé = ligado; inclinado = desligado. */
+.pin-button{display:grid;place-items:center;color:#7f98ae}
+.pin-button[hidden]{display:none}
+.pin-button svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transform:rotate(38deg);transition:transform .16s ease}
+.pin-button .pin-body{fill:currentColor;fill-opacity:0;transition:fill-opacity .16s ease}
+.pin-button:hover{background:#30455c66;color:#d5e6f5}
+.pin-button[aria-pressed=true]{color:var(--accent)}
+.pin-button[aria-pressed=true] svg{transform:none}
+.pin-button[aria-pressed=true] .pin-body{fill-opacity:.35}
+.pin-button[data-state=pending]{opacity:.55;cursor:progress}
+.pin-button[data-state=error]{color:#ff8f8f}
 .appearance-dialog{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:12px}
 .appearance-dialog[hidden]{display:none}
 .appearance-backdrop{position:absolute;inset:0;background:#02060cb3}
@@ -715,7 +734,7 @@ to{opacity:1;transform:translateY(0)}
 .rh-grip:hover{opacity:1}
 :root[data-layout=compact] .resize-handle:not(.rh-grip){display:none}
 :root:not([data-layout=compact]) .rh-grip{display:none}
-:root[data-layout=compact][data-compact-menu-open=true] .rh-grip{display:none}
+:root[data-layout=compact]:is([data-compact-menu-open=true],[data-compact-bubble=true]) .rh-grip{display:none}
 
 /* Alternar áreas (estilo VS Code): esquerda = Base de contexto, inferior = faixa de atividade, direita = Conversa. Só no layout Central. */
 .pane-toggles{display:flex;gap:2px;margin-left:8px;flex-shrink:0}
