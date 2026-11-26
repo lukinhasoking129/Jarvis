@@ -45,6 +45,10 @@ SOURCES = ['tools/validate_graph_notices.py', 'central_web_host.py',
            'tests/test_advanced_app_startup.py', 'vendor/three.module.min.js']
 DIAG = 'window.__centralDiagnostics()'
 PRIVATE = 'CORPO_PRIVADO_VALIDACAO_NUNCA_EXIBIR_7391'
+# Só para o teste: sem elas, o Chromium para de desenhar quando a janela fica coberta, a tela
+# bloqueia ou a energia apaga o monitor, e as esperas por quadros estouram sem culpa do produto.
+TEST_ONLY_SWITCHES = ['--disable-backgrounding-occluded-windows',
+                      '--disable-features=CalculateNativeWinOcclusion']
 
 
 def hashes():
@@ -64,40 +68,66 @@ class CDP:
     def __init__(self, ws, session=None):
         self.ws, self.session, self.sequence, self.events = ws, session, 0, []
 
-    async def call(self, method, params=None):
+    async def call(self, method, params=None, timeout=20):
         self.sequence += 1
         ident = self.sequence
         message = {'id': ident, 'method': method, 'params': params or {}}
         if self.session:
             message['sessionId'] = self.session
         await self.ws.send(json.dumps(message))
+        # Prazo total da chamada, não por mensagem: a página consulta o host a cada 250 ms e os
+        # eventos de rede nunca deixariam um prazo por mensagem vencer.
+        deadline = time.monotonic() + timeout
         while True:
-            item = json.loads(await asyncio.wait_for(self.ws.recv(), 20))
+            remaining = deadline - time.monotonic()
+            try:
+                if remaining <= 0:
+                    raise TimeoutError
+                item = json.loads(await asyncio.wait_for(self.ws.recv(), remaining))
+            except TimeoutError:
+                raise TimeoutError(f'CDP {method} sem resposta em {timeout:g} s') from None
             if item.get('id') == ident:
                 if 'error' in item:
                     raise RuntimeError(redact(item['error']))
                 return item.get('result', {})
             self.events.append(item)
 
-    async def evaluate(self, expression):
+    async def evaluate(self, expression, timeout=20):
         result = await self.call('Runtime.evaluate', {'expression': expression,
-                                 'returnByValue': True, 'awaitPromise': True})
+                                 'returnByValue': True, 'awaitPromise': True}, timeout=timeout)
         if result.get('exceptionDetails'):
             raise RuntimeError(redact(result['exceptionDetails']))
         return result.get('result', {}).get('value')
 
+    async def render_state(self):
+        """Por que a página não andou (aba oculta, sem foco, quadros parados). Melhor esforço, 5 s."""
+        try:
+            return await self.evaluate("(()=>{const d=window.__centralDiagnostics?.();return {visibility:document.visibilityState,focus:document.hasFocus(),renderedFrames:d?.renderedFrames ?? null,animationLoops:d?.animationLoops ?? null,layout:d?.layout ?? null}})()", timeout=5)
+        except Exception as exc:
+            return {'renderer': 'sem resposta', 'error': redact(f'{type(exc).__name__}: {exc}')}
+
     async def wait(self, expression, root, seconds=18):
         deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
+        while True:
             root.update()
-            value = await self.evaluate(expression)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                value = await self.evaluate(expression, timeout=max(.5, min(20, remaining)))
+            except TimeoutError:
+                continue
             if value:
                 return value
             await asyncio.sleep(.08)
-        raise AssertionError('Browser condition timed out: ' + redact(expression))
+        state = await self.render_state()
+        raise AssertionError('Browser condition timed out: ' + redact(expression) + ' | estado: ' + json.dumps(state, ensure_ascii=False))
 
-    async def capture(self, filename):
-        result = await self.call('Page.captureScreenshot', {'format': 'png', 'captureBeyondViewport': False})
+    async def capture(self, filename, timeout=45):
+        # A captura espera um quadro novo. Sob o desfoque (backdrop-filter) do modal e do painel de
+        # detalhe, o SwiftShader desenha menos de 1 quadro por segundo; 45 s ainda é um prazo.
+        result = await self.call('Page.captureScreenshot', {'format': 'png', 'captureBeyondViewport': False},
+                                 timeout=timeout)
         path = OUT / filename
         path.write_bytes(base64.b64decode(result['data']))
         return str(path.relative_to(ROOT))
@@ -230,6 +260,120 @@ def capture_popup(popup, filename):
             user.ReleaseDC(handle, dc)
 
 
+def keep_awake(on):
+    """Pede ao Windows para não suspender nem apagar a tela durante a rodada; False devolve o normal."""
+    flags = 0x80000000 | (0x1 | 0x2 if on else 0)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.SetThreadExecutionState.argtypes = [ctypes.c_uint32]
+    kernel.SetThreadExecutionState.restype = ctypes.c_uint32
+    return bool(kernel.SetThreadExecutionState(flags))
+
+
+def _kernel():
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.TerminateProcess.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    return kernel
+
+
+def electron_descendants(root_pid):
+    """(pid, exe) de todos os electron.exe que descendem do Electron dedicado (filhos, netos...)."""
+    from ctypes import wintypes
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD),
+                    ('th32ProcessID', wintypes.DWORD), ('th32DefaultHeapID', ctypes.c_size_t),
+                    ('th32ModuleID', wintypes.DWORD), ('cntThreads', wintypes.DWORD),
+                    ('th32ParentProcessID', wintypes.DWORD), ('pcPriClassBase', ctypes.c_long),
+                    ('dwFlags', wintypes.DWORD), ('szExeFile', ctypes.c_wchar * 260)]
+    kernel = _kernel()
+    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        raise OSError(ctypes.get_last_error(), 'CreateToolhelp32Snapshot falhou')
+    children = {}
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        found = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            children.setdefault(entry.th32ParentProcessID, []).append((entry.th32ProcessID, entry.szExeFile))
+            found = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    tree, seen, queue = [], {root_pid}, [root_pid]
+    while queue:
+        for pid, exe in children.get(queue.pop(), []):
+            if pid not in seen and exe.lower() == 'electron.exe':
+                seen.add(pid)
+                tree.append((pid, exe))
+                queue.append(pid)
+    return tree
+
+
+def stop_electron_tree(process):
+    """Fecha só a árvore do Electron dedicado e confere, pelos handles guardados, que nada ficou vivo.
+
+    1) pede para fechar (WM_CLOSE): window-all-closed chama app.quit() e os filhos saem juntos;
+    2) se não fechar em 8 s, força a árvore (taskkill /T /F);
+    3) encerra qualquer filho que ainda reste e lista o que continuar vivo (deve ser nada).
+    """
+    kernel = _kernel()
+    access = 0x00100000 | 0x1000 | 0x0001  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION | TERMINATE
+    tree = electron_descendants(process.pid)
+    handles = {}
+    for pid, _ in tree:
+        handle = kernel.OpenProcess(access, False, pid)
+        if handle:
+            handles[pid] = handle
+
+    def alive(pid):
+        return kernel.WaitForSingleObject(handles[pid], 0) == 0x102  # WAIT_TIMEOUT
+
+    def wait_children(seconds):
+        deadline = time.monotonic() + seconds
+        while any(alive(pid) for pid in handles) and time.monotonic() < deadline:
+            time.sleep(.1)
+
+    result = {'main_pid': process.pid, 'children': [{'pid': pid, 'exe': exe} for pid, exe in tree],
+              'children_unopened': [pid for pid, _ in tree if pid not in handles]}
+    try:
+        if process.poll() is None:
+            subprocess.run(['taskkill', '/PID', str(process.pid), '/T'], stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=10)
+            try:
+                process.wait(timeout=8)
+                result['closed'] = 'pedido de fechar (WM_CLOSE)'
+            except subprocess.TimeoutExpired:
+                subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=10)
+                process.wait(timeout=5)
+                result['closed'] = 'forçado (taskkill /T /F)'
+        else:
+            result['closed'] = f'já tinha saído (código {process.returncode})'
+        wait_children(5)
+        result['forced_children'] = [pid for pid in handles if alive(pid)]
+        for pid in result['forced_children']:
+            kernel.TerminateProcess(handles[pid], 1)
+        wait_children(5)
+        result['still_alive'] = [pid for pid in handles if alive(pid)]
+        # Conferência independente: algum electron.exe ainda pendurado no PID do principal?
+        result['leftover_by_parent'] = [pid for pid, _ in electron_descendants(process.pid)]
+    finally:
+        for handle in handles.values():
+            kernel.CloseHandle(handle)
+    return result
+
+
 def seed(app):
     """Real writes/returned IDs/get() rows; no invented MemoryNode records."""
     if app.workspace._reader is not None:
@@ -303,6 +447,113 @@ def assert_graph(diagnostic, fixture):
             'physical_tubes': len(graph['links']), 'group_rails': graph['groupRailCount']}
 
 
+async def real_click(page, selector):
+    """Clique real de ponteiro (CDP) no centro do elemento do seletor CSS.
+
+    Antes do clique, elementFromPoint precisa cair no próprio elemento ou dentro dele.
+    """
+    sel = json.dumps(selector)
+    box = await page.evaluate(f"document.querySelector({sel}).getBoundingClientRect().toJSON()")
+    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    hit = await page.evaluate(f"(()=>{{const t=document.querySelector({sel}),e=document.elementFromPoint({x},{y});return {{inside:!!e&&t.contains(e),id:e?.id||'',tag:e?.tagName||''}}}})()")
+    assert hit['inside'], (selector, hit)
+    await page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    await page.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+    await page.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+    return hit
+
+
+async def answer_modal_wait(page, app, root, fixture):
+    """Responde Aguardar no modal "Novo nó sugerido" com clique real e confere o efeito real.
+
+    Produto: Aguardar manda node_proposal_approve(action=wait); o host chama learning.acknowledge() e a
+    linha fica status='pending' com acknowledged=1. Ela segue em learning.pending() (todas as pendentes) e
+    sai de pending(unseen_only=True). O nó proposta:<id> continua na teia e o modal não reabre sozinho.
+    Clicar no nó na lista reabre o modal com o título da proposta; Aguardar de novo o fecha sem reabri-lo.
+    Devolve (prova, diagnóstico com a geometria já assentada depois da releitura).
+    """
+    proposal_id = fixture['proposal']['proposal_id']
+    proposal_key = f'proposta:{proposal_id}'
+    tree_selector = f'.tree-node[data-key="{proposal_key}"] > .tree-item'
+    review_message = 'Esta proposta ainda aguarda sua revisão.'
+    modal = await page.evaluate("(()=>{const m=document.getElementById('nodeApprovalModal');return {open:!m.hidden,title:document.getElementById('nodeApprovalTitleText').textContent,focused:document.activeElement?.id || ''}})()")
+    assert modal['open'] and modal['title'] == 'Proposta privada em revisão', modal
+    await real_click(page, '#nodeWaitBtn')
+    await page.wait("document.getElementById('nodeApprovalModal').hidden", root, seconds=15)
+
+    def stored():
+        with app.memory.connect() as db:
+            row = db.execute('SELECT status, acknowledged FROM learning_proposals WHERE id=?', (proposal_id,)).fetchone()
+        return None if row is None else dict(row)
+
+    async def settle_for(seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            root.update()
+            await asyncio.sleep(.08)
+
+    deadline = time.monotonic() + 10
+    while (stored() or {}).get('acknowledged') != 1 and time.monotonic() < deadline:
+        root.update()
+        await asyncio.sleep(.08)
+    row = stored()
+    assert row == {'status': 'pending', 'acknowledged': 1}, row
+    pending = [item['id'] for item in app.learning.pending()]
+    assert pending == [proposal_id], pending
+    assert app.learning.pending(unseen_only=True) == [], 'a proposta aguardada apareceu de novo como não vista'
+
+    nodes_after, edges_after = fixture['nodes'], fixture['group_edges']
+    await page.wait(f"{DIAG}.nodes==={nodes_after} && {DIAG}.edges==={edges_after} && {DIAG}.relations===20 && {DIAG}.graph.positions.some(p=>p.key==={json.dumps(proposal_key)})", root)
+    graph = (await page.evaluate(DIAG))['graph']
+    positions = {item['key']: item for item in graph['positions']}
+    assert len(positions) == nodes_after and positions[proposal_key]['memoryId'] is None, sorted(positions)
+    assert all(positions[f'memoria:{i}']['memoryId'] == i for i in fixture['ids'])
+    assert len(graph['links']) == 20
+
+    # Mais que a releitura de 2 s: o modal não pode reabrir sozinho.
+    await settle_for(3)
+    assert await page.evaluate("document.getElementById('nodeApprovalModal').hidden"), 'o modal reabriu sozinho depois do Aguardar'
+
+    # Reabrir pelo nó: traz o item para a vista, espera um quadro e clica de verdade.
+    frames = (await page.evaluate(DIAG))['renderedFrames']
+    await page.evaluate(f"document.querySelector({json.dumps(tree_selector)}).scrollIntoView({{block:'center'}})")
+    await page.wait(f"{DIAG}.renderedFrames>{frames + 1}", root, seconds=15)
+    await real_click(page, tree_selector)
+    await page.wait(f"!document.getElementById('nodeApprovalModal').hidden && document.getElementById('nodeApprovalTitleText').textContent==={json.dumps(modal['title'])} && document.getElementById('nodeApprovalMessage').textContent==={json.dumps(review_message)}", root, seconds=15)
+
+    # Aguardar de novo, com clique real: fecha o modal, mantém a linha e não reabre sozinho.
+    await real_click(page, '#nodeWaitBtn')
+    await page.wait("document.getElementById('nodeApprovalModal').hidden", root, seconds=15)
+    row_again = stored()
+    assert row_again == {'status': 'pending', 'acknowledged': 1}, row_again
+    await settle_for(3)
+    assert await page.evaluate("document.getElementById('nodeApprovalModal').hidden"), 'o modal reabriu sozinho depois da segunda resposta'
+
+    # Geometria: duas leituras iguais, com quadros e mais que a transição (700 ms) entre elas.
+    settled = await page.evaluate(DIAG)
+    for _ in range(8):
+        mark = time.monotonic()
+        await page.wait(f"{DIAG}.renderedFrames>{settled['renderedFrames'] + 5}", root)
+        while time.monotonic() - mark < 1.5:
+            root.update()
+            await asyncio.sleep(.08)
+        current = await page.evaluate(DIAG)
+        if current['geometries'] == settled['geometries']:
+            break
+        settled = current
+    else:
+        raise AssertionError(f"Geometria não assentou depois da releitura: {settled['geometries']} -> {current['geometries']}")
+    evidence = {'opened_by_itself': True, 'title': modal['title'], 'focused_element': modal['focused'],
+                'answer': 'Aguardar, com clique real de ponteiro', 'sqlite_after': row, 'pending_after': len(pending),
+                'reopened_without_pending': False, 'reopened_by_itself_after_wait': False,
+                'reopened_by_node_click': True, 'second_wait_closed': True,
+                'nodes_after': nodes_after, 'group_edges_after': edges_after,
+                'proposal_node_kept_on_graph': True, 'memories_kept': len(fixture['ids']), 'relations_kept': 20,
+                'geometries_after_reread': current['geometries'],
+                'product_note': 'Aguardar marca acknowledged=1; o modal não reabre sozinho, a proposta segue na teia e na janela, e o clique no nó reabre o modal.'}
+    return evidence, current
+
+
 async def scenario(host, server, port, process, fixture, report):
     app, root = host.app, host.root
     ws, page = await connect_page(port, root, process)
@@ -345,6 +596,15 @@ async def scenario(host, server, port, process, fixture, report):
             assert item['opacity'] >= .8 if item['neighbor'] else item['opacity'] <= .15
         options = await page.evaluate("[...document.getElementById('relationTarget').options].map(e=>e.value)")
         assert len(options) == 17 and not any(key.startswith('proposta:') for key in options)
+        # O modal "Novo nó sugerido" abriu sozinho com a proposta real do seed. As conferências acima
+        # (inclusive a proposta fora do alvo de ligação) precisam dela na teia. Daqui em diante o cenário
+        # responde Aguardar com clique real e confere o efeito real. O desfoque do modal sobre a cena 3D
+        # deixa o SwiftShader abaixo de 1 quadro/s, então a resposta vem antes das capturas e da órbita.
+        report['node_approval_modal'], _ = await answer_modal_wait(page, app, root, fixture)
+        # O clique no nó proposta trocou a seleção. A proposta segue na teia e o modal não reabriu sozinho;
+        # a seleção da memória volta pelo mesmo caminho de antes.
+        await page.evaluate(f"[...document.querySelectorAll('.tree-node')].find(e=>e.dataset.key==={json.dumps(selected)}).querySelector(':scope > .tree-item').click()")
+        await page.wait(f"{DIAG}.selected==={json.dumps(selected)} && !document.getElementById('detailPanel').hidden", root)
         captures.append(await page.capture('central_teia_selecionada.png'))
         report['selected_adjacency'] = {'key': selected, 'adjacent': sorted(adjacent), 'labels': labels}
 
@@ -371,9 +631,6 @@ async def scenario(host, server, port, process, fixture, report):
         settled = await page.evaluate(DIAG)
         await page.wait(f"{DIAG}.renderedFrames>{settled['renderedFrames'] + 5} && Math.abs({DIAG}.camera.yaw-.04)<.03", root)
         settled = await page.evaluate(DIAG)
-        # Dismiss node approval modal if present (test creates a pending proposal)
-        await page.evaluate("const modal=document.getElementById('nodeApprovalModal'); if(modal && !modal.hidden){ document.getElementById('nodeWaitBtn').click(); }")
-        await page.wait("document.getElementById('nodeApprovalModal').hidden", root, seconds=10)
         bounds = await page.evaluate("document.getElementById('scene').getBoundingClientRect().toJSON()")
         x, y = bounds['x'] + bounds['width'] * .35, bounds['y'] + bounds['height'] * .65
         orbit_checks = []
@@ -428,10 +685,16 @@ async def scenario(host, server, port, process, fixture, report):
         tray = Mock(name='no_native_tray_notifications')
         old_tray = app.tray
         app.tray = tray
+        old_refresh = bridge.AUTO_REFRESH_SECONDS
         speaker = app.speaker.say
         speaker.reset_mock()
         popup_checks = []
         try:
+            # Daqui em diante o cenário cria propostas reais só para os avisos. A releitura de 2 s
+            # as poria na teia no meio da troca de modos e refaria a geometria (no Painel e no
+            # Compacto a teia nem fica visível). A teia em tempo real já foi conferida no Aguardar.
+            bridge.AUTO_REFRESH_SECONDS = 0
+            report.setdefault('test_controls', {})['auto_refresh_seconds_during_notices'] = 0
             app.notifications_enabled.set(True)
             for index, name in enumerate(('central', 'panel', 'compact')):
                 await mode(name)
@@ -462,6 +725,9 @@ async def scenario(host, server, port, process, fixture, report):
                             'focus_unchanged': True, 'native_styles': styles}
                 if name == 'central':
                     evidence['capture'] = capture_popup(popup, 'aviso_no_central.png')
+                    # O modal segue pending(unseen_only=True) ao vivo: a proposta aguardada não volta sozinha, a nova o reabre.
+                    await page.wait(f"!document.getElementById('nodeApprovalModal').hidden && document.getElementById('nodeApprovalTitleText').textContent==={json.dumps(f'Revisão privada {index}')}", root, seconds=10)
+                    evidence['modal_reopened_for_new_proposal'] = True
                 dismiss(app)
                 before_focus = foreground()
                 task = publish_notice(app, f'task-only-{index}', 'Tarefa concluída')
@@ -499,6 +765,7 @@ async def scenario(host, server, port, process, fixture, report):
         finally:
             dismiss(app)
             app.tray = old_tray
+            bridge.AUTO_REFRESH_SECONDS = old_refresh
 
         errors = [redact(e['params']) for e in page.events if e.get('method') == 'Runtime.exceptionThrown']
         requests = [e['params']['request']['url'] for e in page.events if e.get('method') == 'Network.requestWillBeSent']
@@ -514,6 +781,12 @@ async def scenario(host, server, port, process, fixture, report):
             report['failure_capture_error'] = redact(exc)
         raise
     finally:
+        # Fecha a janela pelo caminho do produto (jarvisWindow.close -> win.close -> app.quit),
+        # para o Electron sair inteiro antes da conferência da árvore de processos.
+        try:
+            report['window_close_requested'] = await page.evaluate("Boolean(window.jarvisWindow?.close) && (window.jarvisWindow.close(), true)", timeout=5)
+        except Exception as exc:
+            report['window_close_requested'] = redact(f'{type(exc).__name__}: {exc}')
         await ws.close()
 
 
@@ -528,8 +801,11 @@ def main():
     OUT.mkdir(exist_ok=True)
     before, started = hashes(), time.monotonic()
     report = {'status': 'FAILED', 'scope': 'Real Windows Electron/CDP/WebGL, actual temporary App/SQLite, native nonactivating Tk notices; model/audio/tray mocked; no physical GPU/FPS/audio claim.',
-              'limitations': ['Synthetic isolated facts, not personal data or semantic inference.', 'SwiftShader software WebGL, not physical GPU benchmark.', 'No model inference, microphone, speaker, native tray delivery or public network.', 'Popup images are optional actual PrintWindow captures; never desktop capture.']}
+              'limitations': ['Synthetic isolated facts, not personal data or semantic inference.', 'SwiftShader software WebGL, not physical GPU benchmark.', 'No model inference, microphone, speaker, native tray delivery or public network.', 'Popup images are optional actual PrintWindow captures; never desktop capture.',
+                       'Chaves só de teste no Electron (TEST_ONLY_SWITCHES) para o render não parar com a janela coberta ou a tela bloqueada; o app real não as usa.', 'A releitura automática de 2 s fica desligada só durante a parte dos avisos, que cria propostas reais.']}
     original = socket.socket.connect, socket.getaddrinfo, socket.create_connection
+    report['test_controls'] = {'keep_awake': keep_awake(True), 'electron_switches': TEST_ONLY_SWITCHES,
+                               'owner_watchdog_pid': os.getpid()}
     try:
         # deploy_native_hud() só sincroniza os .cjs e devolve Central.bat (abre o assistente inteiro).
         # O validador precisa do electron.exe direto, com o mesmo argv de native_wrapper._start_electron.
@@ -551,6 +827,8 @@ def main():
                 env = os.environ.copy()
                 for key in ('ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH'):
                     env.pop(key, None)
+                # Vigia do dono, como no app (native_wrapper): se este validador morrer, a janela fecha em ~1 s.
+                env['JARVIS_HUD_OWNER_PID'] = str(os.getpid())
                 with socket.socket() as probe:
                     probe.bind(('127.0.0.1', 0))
                     port = probe.getsockname()[1]
@@ -559,7 +837,7 @@ def main():
                         '--user-data-dir=' + profile, '--jarvis-url=' + server.url,
                         '--remote-debugging-port=' + str(port), '--remote-debugging-address=127.0.0.1',
                         '--disable-background-networking', '--disable-component-update',
-                        '--use-gl=angle', '--use-angle=swiftshader']
+                        '--use-gl=angle', '--use-angle=swiftshader', *TEST_ONLY_SWITCHES]
                 with tempfile.TemporaryFile(mode='w+b') as native_log:
                     process = None
                     try:
@@ -573,22 +851,27 @@ def main():
                         server.close()
                         app._central_server = None
                         if process is not None:
-                            # Only the dedicated child we created; no global Electron kills.
-                            if process.poll() is None:
-                                process.terminate()
+                            # Só a árvore do Electron que este validador abriu; nada de matar Electron global.
                             try:
-                                process.wait(timeout=8)
-                            except subprocess.TimeoutExpired:
-                                process.kill()
-                                process.wait(timeout=5)
-                            report['dedicated_process_collected'] = True
+                                report['electron_tree'] = stop_electron_tree(process)
+                            except Exception as exc:
+                                report['electron_tree'] = {'error': redact(f'{type(exc).__name__}: {exc}'),
+                                                           'still_alive': ['não conferido']}
+                                if process.poll() is None:
+                                    process.kill()
+                            tree = report['electron_tree']
+                            report['dedicated_process_collected'] = (process.poll() is not None
+                                                                     and not tree.get('still_alive')
+                                                                     and not tree.get('leftover_by_parent'))
                         native_log.seek(0)
                         report['native_stderr'] = redact(native_log.read(32000).decode('utf-8', errors='replace'))
+                assert report.get('dedicated_process_collected'), {'electron_tree': report.get('electron_tree')}
                 report['status'] = 'PASS'
     except Exception as exc:
         report['error'] = redact(f'{type(exc).__name__}: {exc}')
         raise
     finally:
+        keep_awake(False)
         report['seconds'] = round(time.monotonic() - started, 3)
         report['sources_before'], report['sources_after'] = before, hashes()
         report['sources_unchanged'] = before == report['sources_after']

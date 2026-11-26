@@ -507,7 +507,7 @@ def snapshot(app):
     # Include pending node proposals for approval modal
     node_proposal = None
     if getattr(app, 'learning', None) is not None:
-        pending = app.learning.pending()  # Already filters acknowledged=0
+        pending = app.learning.pending(unseen_only=True)  # Só as que o modal ainda não mostrou (Aguardar marca acknowledged=1)
         if pending:
             # Only show the first pending proposal
             p = pending[0]
@@ -850,7 +850,7 @@ def _command(app, command):
                 except Exception:
                     pass
             elif action == 'wait':
-                # Mark as acknowledged but keep pending
+                # Aguardar: o modal não reabre sozinho; a proposta segue pendente na teia e na janela
                 try:
                     if app.learning is not None:
                         app.learning.acknowledge(proposal_id)

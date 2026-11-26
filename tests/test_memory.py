@@ -26,6 +26,21 @@ class MemoryStoreTests(unittest.TestCase):
         self.assertEqual(records[0]["content"], "Prefere respostas detalhadas.")
         self.assertIn("Prefere respostas detalhadas", self.store.context_for_prompt())
 
+    def test_large_listing_does_not_depend_on_a_writable_os_temp_directory(self):
+        # ~2.4 MB of maximum SQL rows overflows SQLite's sorter cache, which would
+        # spill to a file in the OS temp dir. A Low-integrity process (or any
+        # unwritable/missing TEMP) must still list every active memory.
+        for index in range(151):
+            self.store.upsert("sql_consulta", f"Synthetic SQL {index:03d}", "\U0001fa90" * 4000,
+                              source="synthetic-unicode-source")
+        missing = str(Path(self.temp.name) / "missing-temp-dir")
+        with patch.dict("os.environ", {"TMP": missing, "TEMP": missing,
+                                       "TMPDIR": missing, "SQLITE_TMPDIR": missing}):
+            records = self.store.records()
+        self.assertEqual(len(records), 151)
+        self.assertTrue(all(row["content"] == "\U0001fa90" * 4000 for row in records))
+        self.assertFalse(Path(missing).exists())
+
     def test_routine_has_trigger_and_is_available_to_next_session(self):
         self.store.upsert("rotina", "Modo trabalho", "Abra o Opera GX e role a página.",
                           trigger_text="iniciar modo trabalho")

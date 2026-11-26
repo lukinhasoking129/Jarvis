@@ -67,7 +67,11 @@ let bubble={visible:false,text:'',until:0,timer:0,seenCount:null};
 let hubOpen=false,hubSequence=0,hubPendingAction=null,draftPushSeen=null,hubEvoSignature='';
 let retainedChatScroll={top:0,atBottom:true};
 // Node approval modal state
-let nodeApprovalState={active:false,proposal:null,resolve:null};
+let nodeApprovalState={active:false,proposal:null,resolve:null,origin:'snapshot'};
+// Propostas já respondidas nesta página: o snapshot não reabre o modal para elas.
+const answeredProposals=new Set();
+// Aprovadas ou reprovadas nesta página: o clique no nó não reabre enquanto o host não tira o nó da teia.
+const decidedProposals=new Set();
 document.documentElement.dataset.nativeHost=String(nativeHost);
 $('windowMinimize').hidden=!hasNative('minimize');
 $('windowMaximize').hidden=!hasNative('maximizeToggle');
@@ -94,14 +98,15 @@ function syncPresentation() {
   return nativeCall('setPresentation',payload);
 }
 
-function showNodeApprovalModal(proposal) {
+function showNodeApprovalModal(proposal, origin='snapshot') {
   return new Promise(resolve => {
-    nodeApprovalState = {active: true, proposal, resolve};
+    nodeApprovalState = {active: true, proposal, resolve, origin};
     // Proposal is for a new node; it doesn't exist in the graph yet.
     // Use proposal data directly; don't try to look up by node_key.
     $('nodeApprovalTitle').textContent = 'Novo nó sugerido';
     $('nodeApprovalBadge').textContent = 'Aguardando decisão';
-    $('nodeApprovalMessage').textContent = 'Uma nova proposta de memória foi criada e aguarda sua revisão.';
+    // Origem 'node': a proposta foi reaberta pelo clique no nó da teia ou da lista.
+    $('nodeApprovalMessage').textContent = origin === 'node' ? 'Esta proposta ainda aguarda sua revisão.' : 'Uma nova proposta de memória foi criada e aguarda sua revisão.';
     $('nodeApprovalType').textContent = displayKind(proposal.kind || proposal.node_type || 'memoria').toLocaleUpperCase('pt-BR');
     $('nodeApprovalTitleText').textContent = proposal.title || 'Sem título';
     $('nodeApprovalContent').textContent = proposal.content || '';
@@ -121,8 +126,16 @@ async function handleNodeApproval(choice) {
   const {proposal, resolve} = nodeApprovalState;
   if (!proposal || !resolve) return;
   const proposalId = proposal.proposal_id || proposal.id;
-  // Send the decision to the server (fire and forget)
-  command('node_proposal_approve', {proposal_id: proposalId, action: choice}).catch(() => {});
+  // Marca antes do envio para o snapshot não reabrir a mesma proposta
+  answeredProposals.add(proposalId);
+  if (choice !== 'wait') decidedProposals.add(proposalId);
+  // Se o host falhar ao gravar, a proposta segue pendente: depois da releitura (2 s) o clique no nó volta a abrir
+  if (choice !== 'wait') setTimeout(() => decidedProposals.delete(proposalId), 5000);
+  const release = () => { answeredProposals.delete(proposalId); decidedProposals.delete(proposalId); };
+  // Send the decision to the server; if it is refused or fails, release the proposal so the next snapshot can re-show it
+  command('node_proposal_approve', {proposal_id: proposalId, action: choice})
+    .then(accepted => { if (!accepted) release(); })
+    .catch(release);
   // Hide modal immediately for responsive UX; if command fails, next snapshot will re-show
   nodeApprovalState.active = false;
   hideNodeApprovalModal();
@@ -571,12 +584,14 @@ function applyState(snapshot) {
       renderDetails();
     }
   }
-  // Handle new node proposal approval modal
-  if (state.node_proposal && !nodeApprovalState.active) {
+  // Handle new node proposal approval modal (não reabre o que já foi respondido nesta página)
+  if (state.node_proposal && !nodeApprovalState.active && !answeredProposals.has(state.node_proposal.id)) {
     showNodeApprovalModal(state.node_proposal);
   }
-  // Hide modal if proposal is gone from snapshot but modal is still active
-  if (!state.node_proposal && nodeApprovalState.active) {
+  // Modal aberto pelo snapshot fecha quando a proposta sai dele; o aberto pelo nó fecha quando o nó some da teia
+  const openedByNode = nodeApprovalState.origin === 'node';
+  const proposalStillInGraph = openedByNode && nodeApprovalState.active && Boolean(nodeByKey(`proposta:${nodeApprovalState.proposal?.id}`));
+  if (nodeApprovalState.active && (openedByNode ? !proposalStillInGraph : !state.node_proposal)) {
     nodeApprovalState.active = false;
     hideNodeApprovalModal();
   }
@@ -855,11 +870,20 @@ function countVisibleNodes(tree) {
   for (const child of tree.children) countNode(child);
   return count;
 }
+// Proposta pendente que sumiu do snapshot (ex.: Aguardar) volta a ser decidida pelo clique no nó proposta:<id>.
+function openProposalFromNode(node) {
+  const match=/^proposta:(\d+)$/.exec(String(node.key));
+  const id=match ? Number(match[1]) : NaN;
+  if(!Number.isSafeInteger(id) || decidedProposals.has(id))return;
+  showNodeApprovalModal({id, kind:node.kind, title:node.title, content:node.content}, 'node');
+}
 function selectAndFlyToNode(nodeKey) {
   // Select the node first (sets focusTarget, updates UI)
   selectNode(nodeKey);
   // Then fly to it (will animate camera to closer distance)
   flyToNode(nodeKey);
+  const node=nodeByKey(nodeKey);
+  if(node?.node_type==='proposta' && !nodeApprovalState.active)openProposalFromNode(node);
 }
 
 function selectNode(key,notify=true) {
