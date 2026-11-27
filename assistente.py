@@ -29,7 +29,7 @@ from personality import ProfileStore, compose_prompt
 from system_prompts import get_system_prompt
 from memory_ui import show_memory_learning_dialog
 from autonomous_metrics import init_metrics_logger, get_metrics_logger
-from desktop import GlobalHotkey, ShortcutManager, StartupManager, TrayController
+from desktop import GlobalHotkey, ShortcutManager, StartupManager, TrayController, build_shortcut_icon
 from wakeword import WakeWordEngine, model_path
 import appearance
 import connection_key
@@ -335,6 +335,11 @@ class App:
         self.startup = StartupManager(Path(__file__), name=appearance.assistant_name(self))
         self.shortcuts = ShortcutManager(Path(__file__), DATA_DIR / "atalhos.json",
                                          name=appearance.assistant_name(self))
+        try:
+            # Ícone dos atalhos segue a Aparência; atalhos antigos com o J são trocados aqui.
+            self.shortcuts.set_icon(build_shortcut_icon(DATA_DIR, appearance.load_logo()))
+        except Exception:
+            pass
         try:
             # Ligada: regrava o .cmd com o Python e o script atuais (ex.: projeto movido).
             self.startup.refresh()

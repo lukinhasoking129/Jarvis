@@ -215,6 +215,17 @@ def _notify(app, message: str) -> None:
         pass
 
 
+def _refresh_shortcut_icon(app, png) -> None:
+    """Atualiza o ícone dos atalhos para o logo (ou a esfera, com png None). Erro só vira aviso."""
+    try:
+        import desktop
+        shortcuts = getattr(app, 'shortcuts', None)
+        if callable(getattr(shortcuts, 'set_icon', None)):
+            shortcuts.set_icon(desktop.build_shortcut_icon(_DATA_DIR, png))
+    except Exception:
+        _notify(app, 'Não consegui atualizar o ícone dos atalhos.')
+
+
 def set_logo(app, png) -> bool:
     """Troca o logo. Devolve True se mudou; erros viram aviso na barra de status."""
     try:
@@ -229,6 +240,7 @@ def set_logo(app, png) -> bool:
     app._central_logo = processed
     app._central_logo_rev = getattr(app, '_central_logo_rev', 0) + 1
     app._central_appearance_sequence = getattr(app, '_central_appearance_sequence', 0) + 1
+    _refresh_shortcut_icon(app, processed)
     return True
 
 
@@ -243,6 +255,7 @@ def reset_logo(app) -> bool:
     app._central_logo = None
     app._central_logo_rev = getattr(app, '_central_logo_rev', 0) + 1
     app._central_appearance_sequence = getattr(app, '_central_appearance_sequence', 0) + 1
+    _refresh_shortcut_icon(app, None)
     return True
 
 

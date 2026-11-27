@@ -43,14 +43,14 @@ class ShortcutCase(unittest.TestCase):
     def folders(self, place):
         return {"desktop": self.desktop, "start_menu": self.menu}[place]
 
-    def manager(self, name="Assistente"):
+    def manager(self, name="Assistente", icon=None):
         return desktop.ShortcutManager(self.app, self.registry, name=name,
-                                       folders=self.folders, write_link=self.fake_link)
+                                       folders=self.folders, write_link=self.fake_link, icon=icon)
 
 
 class CreateTests(ShortcutCase):
     def test_creates_link_and_records_it(self):
-        manager = self.manager()
+        manager = self.manager(icon=self.icon)
         manager.set_enabled("desktop", True)
         link = self.desktop / "Assistente.lnk"
         self.assertTrue(link.is_file())
