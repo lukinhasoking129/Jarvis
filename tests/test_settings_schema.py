@@ -80,7 +80,7 @@ class CoherenceTests(unittest.TestCase):
     def test_counts(self):
         self.assertEqual(len(s.OPTIONS), 30)
         self.assertEqual(len(s.GROUPS), 6)
-        self.assertEqual(len(s.ACTIONS), 19)
+        self.assertEqual(len(s.ACTIONS), 20)
 
     def test_every_option_has_valid_enums_and_label(self):
         for o in s.OPTIONS:
@@ -169,7 +169,7 @@ class CoherenceTests(unittest.TestCase):
 
     def test_actions(self):
         self.assertEqual(set(s.ACTIONS), {
-            "pipeline_test", "pick_credentials", "google_connect", "google_disconnect",
+            "pipeline_test", "pick_credentials", "google_connect", "google_client_replace", "google_disconnect",
             "devices_refresh", "mic_test", "voice_test", "pick_knowledge_root", "reindex",
             "remove_knowledge_root", "continuity_restore", "continuity_delete",
             "pick_file_root", "open_data_folder", "personality_reset", "weather_city_search",

@@ -57,6 +57,7 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_SECRET_BYTES = 128 * 1024
 HTTP_TIMEOUT = 15
 TOKEN_FILE = "google-personal.dpapi"
+CLIENT_FILE = "google-cliente.dpapi"
 
 
 class ConnectorError(RuntimeError):
@@ -319,6 +320,7 @@ class GooglePersonalConnector:
                  credentials_factory=None, transport=None, refresher=None, mutation_transport=None):
         self._base_dir = Path(base_dir).absolute()
         self._token_path = self._base_dir / TOKEN_FILE
+        self._client_path = self._base_dir / CLIENT_FILE
         self._protector = protector if protector is not None else WindowsDPAPI()
         self._flow_factory = flow_factory
         self._credentials_factory = credentials_factory
@@ -369,6 +371,7 @@ class GooglePersonalConnector:
                 "read_only": not bool(write_scopes), "write_scopes": write_scopes, "remote_verified": False,
                 "status": "conectado localmente; autorização remota não verificada" if readable else "não conectado",
                 "disconnect_revokes_remote": False,
+                "client_saved": self._client_path.is_file(),
             }
         finally:
             self._lock.release()
@@ -464,17 +467,62 @@ class GooglePersonalConnector:
             if temporary is not None and temporary.exists():
                 temporary.unlink()
 
-    def connect(self, client_secrets_path, scopes=None, *, write_scopes=None):
+    def save_client(self, client_secrets_path):
+        """Guarda o cliente OAuth Desktop protegido com DPAPI; o JSON original nunca fica em texto puro."""
+        with self._lock:
+            if not self._protector.available:
+                raise ConnectorError("Conexão requer armazenamento seguro Windows DPAPI.")
+            config = self._validate_config(self._read_json_file(client_secrets_path))
+            temporary = None
+            try:
+                raw = json.dumps(config, ensure_ascii=True).encode("utf-8")
+                encrypted = self._protector.protect(raw)
+                if not encrypted or len(encrypted) > MAX_SECRET_BYTES:
+                    raise ValueError("size")
+                self._base_dir.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(mode="wb", dir=self._base_dir, prefix=".google-", delete=False) as handle:
+                    temporary = Path(handle.name)
+                    handle.write(encrypted)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, self._client_path)
+            except Exception:
+                raise ConnectorError("Não foi possível guardar o cliente OAuth protegido.") from None
+            finally:
+                if temporary is not None and temporary.exists():
+                    temporary.unlink()
+
+    def has_client(self):
+        return self._client_path.is_file()
+
+    def _load_client(self):
+        try:
+            with self._client_path.open("rb") as handle:
+                encrypted = handle.read(MAX_SECRET_BYTES + 1)
+            if not encrypted or len(encrypted) > MAX_SECRET_BYTES:
+                raise ValueError("size")
+            plain = self._protector.unprotect(encrypted)
+            if len(plain) > MAX_SECRET_BYTES:
+                raise ValueError("size")
+            return self._validate_config(json.loads(plain))
+        except Exception:
+            raise ConnectorError("Cliente OAuth salvo ausente ou inválido; escolha o arquivo do cliente de novo.") from None
+
+    def connect(self, client_secrets_path=None, scopes=None, *, write_scopes=None):
         """UI-only: opens Google browser consent; bounded localhost OAuth callback.
 
         The original Desktop JSON is user-supplied; this module never copies it
-        plaintext. The returned status never includes credentials or account data.
+        plaintext. None uses the client saved by save_client. The returned status
+        never includes credentials or account data.
         """
         with self._lock:
             if not self._protector.available:
                 raise ConnectorError("Conexão requer armazenamento seguro Windows DPAPI.")
             selected = _consent_scopes(scopes, write_scopes)
-            config = self._validate_config(self._read_json_file(client_secrets_path))
+            if client_secrets_path is None:
+                config = self._load_client()
+            else:
+                config = self._validate_config(self._read_json_file(client_secrets_path))
             try:
                 factory = self._flow_factory
                 if factory is None:

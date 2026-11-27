@@ -254,6 +254,53 @@ class PersonalConnectorTests(unittest.TestCase):
         self.transport.assert_not_called()
         self.flow_factory.assert_not_called()
 
+    def test_save_client_valid_desktop_is_protected_not_plaintext(self):
+        self.connector.save_client(self.secrets)
+        self.assertTrue(self.connector.has_client())
+        raw = (self.base / "explicit-appdata" / pc.CLIENT_FILE).read_bytes()
+        self.assertNotIn(b"PRIVATE-client-secret", raw)
+        self.assertNotIn(b"PRIVATE", raw)
+
+    def test_save_client_invalid_type_rejected_and_nothing_written(self):
+        self.secrets.write_text(json.dumps({"web": self.config["installed"]}), encoding="utf-8")
+        with self.assertRaises(pc.ConnectorError):
+            self.connector.save_client(self.secrets)
+        self.assertFalse(self.connector.has_client())
+        self.assertFalse((self.base / "explicit-appdata").exists())
+
+    def test_connect_none_uses_saved_client_without_asking_file_again(self):
+        self.connector.save_client(self.secrets)
+        self.connector.connect(None, scopes=["gmail"])
+        config = self.flow_factory.call_args.args[0]
+        self.assertEqual(config["installed"]["client_id"], "123-test.apps.googleusercontent.com")
+        self.assertTrue(self.connector.status()["connected"])
+
+    def test_connect_none_without_saved_client_fails_before_flow(self):
+        with self.assertRaises(pc.ConnectorError) as error:
+            self.connector.connect(None)
+        self.assertEqual(str(error.exception),
+                         "Cliente OAuth salvo ausente ou inválido; escolha o arquivo do cliente de novo.")
+        self.flow_factory.assert_not_called()
+
+    def test_disconnect_keeps_saved_client_and_reports_client_saved(self):
+        self.connector.save_client(self.secrets)
+        self.connect(["gmail"])
+        self.connector.disconnect()
+        self.assertTrue(self.connector.has_client())
+        status = self.connector.status()
+        self.assertTrue(status["client_saved"])
+        self.assertFalse(status["configured"])
+
+    def test_login_survives_reopening_connector_in_same_folder(self):
+        self.connector.save_client(self.secrets)
+        self.connect(["gmail"])
+        reopened = pc.GooglePersonalConnector(
+            self.base / "explicit-appdata", protector=FakeDPAPI(),
+            credentials_factory=self.credentials_factory, transport=self.transport)
+        self.assertTrue(reopened.status()["connected"])
+        self.assertEqual(reopened.status()["scopes"], ["gmail"])
+        self.transport.assert_not_called()
+
     def test_calendar_primary_bounded_times_fields_untrusted_private(self):
         self.connect(["calendar"])
         self.transport.return_value = {"items": [

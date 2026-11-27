@@ -133,7 +133,8 @@ def _remember(app):
         state = {"available": True, "connected": bool(status.get("connected")),
                  "write": ", ".join(NOMES_ESCRITA.get(k, k) for k in status.get("write_scopes", [])) or "Nenhuma",
                  "busy": bool(operation["busy"] or status.get("busy")),
-                 "last": operation.get("last", "")}
+                 "last": operation.get("last", ""),
+                 "cliente": "Guardado com a proteção do Windows" if status.get("client_saved") else "Ainda não escolhido"}
     app._settings_google = state
     return state
 
@@ -161,6 +162,7 @@ def _consent(app, service, caminho, escritas):
 
 def _google_connect(app, item_id, confirmed):
     from settings_host import conversation_active
+    from personal_connectors import ConnectorError
     if item_id not in ESCOLHAS_GOOGLE:
         raise ValueError("Escolha as permissões do Google antes de conectar.")
     if conversation_active(app):
@@ -177,21 +179,49 @@ def _google_connect(app, item_id, confirmed):
                        + ". Cada operação exige nova confirmação.")
         else:
             detalhe = "Somente leitura: sem envio nem alteração de eventos."
-        raise settings_schema.NeedsConfirmation(
-            "Abrir o consentimento oficial no navegador para Agenda e Gmail? " + detalhe
-            + " O arquivo deve ser um cliente OAuth do tipo Desktop, não uma chave Vertex.")
+        texto = "Abrir o consentimento oficial no navegador para Agenda e Gmail? " + detalhe
+        if not service.has_client():
+            texto += (" Na primeira vez, escolha o arquivo do cliente OAuth do tipo Aplicativo para computador (Desktop),"
+                      " não uma chave Vertex. Ele fica guardado com a proteção do Windows e não será pedido de novo.")
+        raise settings_schema.NeedsConfirmation(texto)
+    if not service.has_client():
+        caminho = settings_pickers.ask_open_file(app, "Cliente OAuth Google Desktop",
+                                                 [("JSON OAuth", "*.json")])
+        if not caminho:
+            return "Nenhum arquivo escolhido."
+        if operation["busy"] or service.status().get("busy"):
+            raise ValueError("Já há uma operação Google em andamento.")
+        try:
+            service.save_client(caminho)
+        except ConnectorError as exc:
+            raise ValueError(str(exc)) from None
+    operation["busy"] = True
+    operation["last"] = "Aguardando o consentimento no navegador."
+    threading.Thread(target=_consent, args=(app, service, None, escritas),
+                     daemon=True, name="jarvis-google-consent").start()
+    _remember(app)
+    return "Aguardando o consentimento no navegador."
+
+
+def _google_client_replace(app, item_id, confirmed):
+    from settings_host import conversation_active
+    from personal_connectors import ConnectorError
+    if conversation_active(app):
+        raise ValueError("Encerre a conversa atual antes de escolher o arquivo.")
+    service = _google(app)
+    operation = _operation(app)
+    if operation["busy"] or service.status().get("busy"):
+        raise ValueError("Já há uma operação Google em andamento.")
     caminho = settings_pickers.ask_open_file(app, "Cliente OAuth Google Desktop",
                                              [("JSON OAuth", "*.json")])
     if not caminho:
         return "Nenhum arquivo escolhido."
-    if operation["busy"] or service.status().get("busy"):
-        raise ValueError("Já há uma operação Google em andamento.")
-    operation["busy"] = True
-    operation["last"] = "Aguardando o consentimento no navegador."
-    threading.Thread(target=_consent, args=(app, service, caminho, escritas),
-                     daemon=True, name="jarvis-google-consent").start()
+    try:
+        service.save_client(caminho)
+    except ConnectorError as exc:
+        raise ValueError(str(exc)) from None
     _remember(app)
-    return "Aguardando o consentimento no navegador."
+    return "Arquivo do cliente guardado. Clique em Conectar conta Google para entrar."
 
 
 def _google_disconnect(app, item_id, confirmed):
@@ -234,13 +264,19 @@ AVISO_CHAVE = ("A chave fica guardada com a proteção do Windows, só para a su
                "Outro programa rodando na sua conta do Windows consegue lê-la.")
 
 
+AJUDA_GOOGLE = ("Primeira vez: no Google Cloud, em APIs e serviços › Credenciais, crie um ID do cliente OAuth "
+                "do tipo App para computador e baixe o JSON; ative também as APIs do Gmail e do Google Agenda. "
+                "O login fica salvo neste computador. Se o app OAuth estiver em modo Teste no Google, "
+                "o login é pedido de novo a cada 7 dias.")
+
+
 def snapshot(app):
     state = getattr(app, "_settings_google", None)
     if state is None:
         state = _remember(app)
     tem_chave, origem = _key_info(app)
-    return {"google": dict(state), "api_key_set": tem_chave, "api_key_origin": origem,
-            "api_key_label": ORIGEM_TEXTO[origem], "api_key_aviso": AVISO_CHAVE}
+    return {"google": dict(state), "google_ajuda": AJUDA_GOOGLE, "api_key_set": tem_chave,
+            "api_key_origin": origem, "api_key_label": ORIGEM_TEXTO[origem], "api_key_aviso": AVISO_CHAVE}
 
 
 OPTIONS = {}
@@ -248,6 +284,7 @@ GROUPS = {"connection": (_read, _apply)}
 ACTIONS = {
     "pick_credentials": (_pick_credentials, False),
     "google_connect": (_google_connect, False),
+    "google_client_replace": (_google_client_replace, False),
     "google_disconnect": (_google_disconnect, False),
     "saved_key_delete": (_saved_key_delete, False),
 }

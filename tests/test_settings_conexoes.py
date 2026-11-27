@@ -16,6 +16,7 @@ import assistente
 import connection_key
 import settings_conexoes
 import settings_host
+from personal_connectors import ConnectorError
 from providers import Connection
 
 FAKE_KEY = "chave-falsa-123"
@@ -49,16 +50,29 @@ def tearDownModule():
 
 
 class FakeService:
-    def __init__(self, busy=False, connected=True, write=()):
+    def __init__(self, busy=False, connected=True, write=(), client_saved=False, save_error=None):
         self.busy = busy
         self.connected = connected
         self.write = list(write)
+        self.client_saved = client_saved
+        self.save_error = save_error
+        self.save_calls = []
         self.connect_calls = []
         self.disconnected = 0
 
     def status(self):
         return {"connected": self.connected, "busy": self.busy, "write_scopes": self.write,
-                "configured": self.connected, "token_storage": "windows-dpapi"}
+                "configured": self.connected, "token_storage": "windows-dpapi",
+                "client_saved": self.client_saved}
+
+    def has_client(self):
+        return self.client_saved
+
+    def save_client(self, path):
+        if self.save_error is not None:
+            raise self.save_error
+        self.save_calls.append(path)
+        self.client_saved = True
 
     def connect(self, path, scopes=None, *, write_scopes=None):
         self.connect_calls.append((path, write_scopes))
@@ -301,7 +315,7 @@ class GoogleActionTests(unittest.TestCase):
         self.assertIn("Somente leitura", result["message"])
         picker.assert_not_called()
 
-    def test_com_confirmacao_abre_seletor_e_thread_com_mesmo_consentimento_do_tk(self):
+    def test_sem_cliente_abre_seletor_e_thread_com_mesmo_consentimento_do_tk(self):
         service = FakeService()
         app = FakeApp(service=service)
         with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH):
@@ -309,8 +323,9 @@ class GoogleActionTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["message"], "Aguardando o consentimento no navegador.")
         self.assertTrue(wait_idle(app))
-        # Mesmo que o Tk faz: com escrita, write_scopes=[...]; sem escrita, só o caminho.
-        self.assertEqual(service.connect_calls, [(FAKE_PATH, ["calendar"])])
+        # O caminho foi guardado com save_client; o consentimento usa o cliente guardado (None).
+        self.assertEqual(service.save_calls, [FAKE_PATH])
+        self.assertEqual(service.connect_calls, [(None, ["calendar"])])
         self.assertEqual(app._connector_operation["last"], "Conta autorizada. Cada leitura e alteração continua exigindo confirmação.")
         self.assertNotIn(FAKE_PATH, repr(app._settings_google))
 
@@ -320,7 +335,7 @@ class GoogleActionTests(unittest.TestCase):
         with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH):
             settings_host.run_action(app, "google_connect", "leitura", True)
         self.assertTrue(wait_idle(app))
-        self.assertEqual(service.connect_calls, [(FAKE_PATH, None)])
+        self.assertEqual(service.connect_calls, [(None, None)])
 
     def test_recusa_com_conversa_ativa(self):
         service = FakeService()
@@ -370,6 +385,104 @@ class GoogleActionTests(unittest.TestCase):
         app = FakeApp(service=None)
         snap = settings_conexoes.snapshot(app)
         self.assertFalse(snap["google"]["available"])
+
+    def test_com_cliente_guardado_conecta_sem_seletor(self):
+        service = FakeService(client_saved=True)
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file") as picker:
+            result = settings_host.run_action(app, "google_connect", "agenda", True)
+        self.assertTrue(result["ok"], result)
+        picker.assert_not_called()
+        ok, _ = app._connector_operation["results"].get(timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(service.connect_calls, [(None, ["calendar"])])
+        self.assertEqual(service.save_calls, [])
+
+    def test_confirmacao_so_fala_primeira_vez_sem_cliente(self):
+        app = FakeApp(service=FakeService(client_saved=False))
+        sem = settings_host.run_action(app, "google_connect", "leitura", False)
+        self.assertIn("Na primeira vez", sem["message"])
+        app = FakeApp(service=FakeService(client_saved=True))
+        com = settings_host.run_action(app, "google_connect", "leitura", False)
+        self.assertNotIn("Na primeira vez", com["message"])
+
+    def test_sem_cliente_confirmado_guarda_o_arquivo_escolhido(self):
+        service = FakeService(client_saved=False)
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH) as picker:
+            result = settings_host.run_action(app, "google_connect", "agenda", True)
+        self.assertTrue(result["ok"], result)
+        picker.assert_called_once()
+        ok, _ = app._connector_operation["results"].get(timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(service.save_calls, [FAKE_PATH])
+        self.assertEqual(service.connect_calls, [(None, ["calendar"])])
+
+    def test_sem_cliente_e_seletor_vazio_nao_salva(self):
+        service = FakeService(client_saved=False)
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=""):
+            result = settings_host.run_action(app, "google_connect", "leitura", True)
+        self.assertEqual(result["message"], "Nenhum arquivo escolhido.")
+        self.assertEqual(service.save_calls, [])
+        self.assertFalse(app._connector_operation["busy"])
+
+    def test_save_client_com_erro_vira_valueerror_e_nao_inicia_thread(self):
+        service = FakeService(client_saved=False, save_error=ConnectorError("x"))
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH):
+            result = settings_host.run_action(app, "google_connect", "agenda", True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "x")
+        self.assertEqual(service.connect_calls, [])
+        self.assertFalse(app._connector_operation["busy"])
+
+    def test_trocar_cliente_escolhe_e_guarda(self):
+        service = FakeService(client_saved=True)
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=FAKE_PATH) as picker:
+            result = settings_host.run_action(app, "google_client_replace", None, False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["message"], "Arquivo do cliente guardado. Clique em Conectar conta Google para entrar.")
+        picker.assert_called_once()
+        self.assertEqual(service.save_calls, [FAKE_PATH])
+        self.assertEqual(app._settings_google["cliente"], "Guardado com a proteção do Windows")
+        self.assertNotIn(FAKE_PATH, repr(result))
+
+    def test_trocar_cliente_seletor_vazio_nao_guarda(self):
+        service = FakeService(client_saved=True)
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file", return_value=""):
+            result = settings_host.run_action(app, "google_client_replace", None, False)
+        self.assertEqual(result["message"], "Nenhum arquivo escolhido.")
+        self.assertEqual(service.save_calls, [])
+
+    def test_trocar_cliente_recusa_com_conversa_ativa(self):
+        service = FakeService(client_saved=True)
+        app = FakeApp(service=service)
+        app.busy = True
+        with mock.patch("settings_pickers.ask_open_file") as picker:
+            result = settings_host.run_action(app, "google_client_replace", None, False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "Encerre a conversa atual antes de escolher o arquivo.")
+        picker.assert_not_called()
+        self.assertEqual(service.save_calls, [])
+
+    def test_trocar_cliente_recusa_com_operacao_em_andamento(self):
+        service = FakeService(client_saved=True, busy=True)
+        app = FakeApp(service=service)
+        with mock.patch("settings_pickers.ask_open_file") as picker:
+            result = settings_host.run_action(app, "google_client_replace", None, False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "Já há uma operação Google em andamento.")
+        picker.assert_not_called()
+
+    def test_snapshot_reflete_cliente_guardado_e_traz_ajuda(self):
+        guardado = settings_conexoes.snapshot(FakeApp(service=FakeService(client_saved=True)))
+        self.assertEqual(guardado["google"]["cliente"], "Guardado com a proteção do Windows")
+        vazio = settings_conexoes.snapshot(FakeApp(service=FakeService(client_saved=False)))
+        self.assertEqual(vazio["google"]["cliente"], "Ainda não escolhido")
+        self.assertTrue(vazio["google_ajuda"].startswith("Primeira vez:"))
 
 
 class SavedKeyDeleteTests(unittest.TestCase):
