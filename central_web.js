@@ -42,6 +42,9 @@ let nodes = [], groups = [], edges = [], relations = [], selectedKey = '', query
 let graphSignature = '', messageSignature = '', detailSignature = '';
 let pendingRelation=null,relationReceiptSequence=0;
 let pendingGroup=null,openAfterRebuild='',groupReceiptSequence=0,groupPanelKey='',groupPanelSignature='',groupPendingTimer=0;
+// Memória pela Central (memory_*): o pedido em andamento, o recibo visto, o nó a abrir depois de criar e o diálogo.
+let pendingMemory=null,memoryReceiptSequence=0,memoryPendingTimer=0,memorySelectKey='';
+const memoryDialog={open:false,mode:'',id:0,readOnly:false,initial:'',opener:null};
 const eligibleMemory=node=>Boolean(node && Number.isSafeInteger(node.memory_id) && node.memory_id>0);
 const emptyChatTemplate=ui.messages.firstElementChild.cloneNode(true);
 let connected = false, lastError = '', pendingSend = false, destroyed = false;
@@ -233,6 +236,7 @@ function setConnection(value, error='') {
   ui.listenButton.disabled=!value;
   ui.stopButton.disabled=!value;
   $('listenMenu').disabled=!value;$('stopMenu').disabled=!value;
+  updateMemoryControls();
   if(changed){detailSignature='';renderDetails();}
 }
 async function command(type, payload={}) {
@@ -363,6 +367,139 @@ $('grpClose').addEventListener('click',closeGroupPanel);
 $('nodeSubgroup').addEventListener('change',()=>{
   if(!selectedKey)return;
   void submitGroup('node_subgroup',{node_key:selectedKey,subgroup_key:$('nodeSubgroup').value});
+});
+// ---- Memória: criar, abrir, editar e apagar (memory_* e o recibo memory_result) -----------------
+// Mesma ordem de memory.KINDS; os rótulos vêm de KIND_LABELS, iguais aos de memory.KIND_LABELS.
+const MEMORY_KINDS=['preferencia','projeto','lembrete','rotina','aprendizado','tarefa','ideia','sql_tabela','sql_relacao','sql_consulta','sql_regra'];
+const MEMORY_CONTENT_MAX=1000;
+const memoryInputs={kind:$('memoryKind'),title:$('memoryTitle'),content:$('memoryContent'),trigger_text:$('memoryTrigger'),schedule_time:$('memoryTime'),watch_app:$('memoryApp'),due_at:$('memoryDue')};
+$('memoryKind').replaceChildren(...MEMORY_KINDS.map(kind=>{const option=el('option','',KIND_LABELS[kind]);option.value=kind;return option;}));
+const chars=text=>[...text].length;   // o servidor conta caracteres, não unidades UTF-16
+// Os mesmos limites do servidor e do domínio; o aviso fica sob o próprio campo (id do campo + "Error").
+const MEMORY_RULES={
+  title:v=>!v?'Escreva um título.':chars(v)>120?`O título passa de 120 caracteres (tem ${chars(v)}).`:'',
+  content:v=>!v?'Escreva o conteúdo.':chars(v)>MEMORY_CONTENT_MAX?`O conteúdo passa de ${MEMORY_CONTENT_MAX} caracteres (tem ${chars(v)}).`:'',
+  trigger_text:v=>!v?'Uma rotina precisa de uma frase gatilho.':chars(v)>200?`O gatilho passa de 200 caracteres (tem ${chars(v)}).`:'',
+  schedule_time:v=>v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)?'Use a hora no formato HH:MM, como 08:30.':'',
+  watch_app:v=>chars(v)>120?`O nome do app passa de 120 caracteres (tem ${chars(v)}).`:'',
+  due_at:v=>v && !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d$/.test(v)?'Use a data no formato AAAA-MM-DD HH:MM, como 2026-12-01 09:30.':'',
+};
+// Só vão os campos do tipo: gatilho, hora e app para rotina; data para lembrete. Os outros vão como "".
+function memoryValues() {
+  const kind=memoryInputs.kind.value,routine=kind==='rotina',value=name=>memoryInputs[name].value.trim();
+  return {kind,title:value('title'),content:value('content'),trigger_text:routine?value('trigger_text'):'',
+    due_at:kind==='lembrete'?value('due_at').replace(' ','T'):'',schedule_time:routine?value('schedule_time'):'',watch_app:routine?value('watch_app'):''};
+}
+function memoryDirty(){return memoryDialog.open && !memoryDialog.readOnly && JSON.stringify(memoryValues())!==memoryDialog.initial;}
+function setMemoryError(name,text) {
+  const input=memoryInputs[name];$(`${input.id}Error`).textContent=text;
+  if(text)input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
+}
+function memoryConditional() {
+  const kind=memoryInputs.kind.value;
+  for(const [id,on] of [['memoryRoutine',kind==='rotina'],['memoryReminder',kind==='lembrete']]){$(id).hidden=!on;$(id).disabled=!on;}
+}
+function memoryCount() {
+  const count=chars(memoryInputs.content.value.trim()),label=$('memoryContentCount');
+  label.textContent=`${count} de ${MEMORY_CONTENT_MAX}`;label.toggleAttribute('data-over',count>MEMORY_CONTENT_MAX);
+}
+// Com o diálogo aberto, o resto da tela não recebe foco nem clique (no Compacto o diálogo some e a orbe volta).
+function syncMemoryInert(){document.querySelector('.app-shell').inert=memoryDialog.open && layout!=='compact';}
+function updateMemoryControls() {
+  const busy=Boolean(pendingMemory) || !connected;
+  for(const id of ['memoryNew','memoryEdit','memoryForget','memorySave'])$(id).disabled=busy;
+  $('memoryForm').setAttribute('aria-busy',String(Boolean(pendingMemory)));
+}
+// record: o do recibo do memory_open, com o conteúdo inteiro (nunca o cortado do snapshot).
+function openMemoryForm(record=null,opener=$('memoryNew')) {
+  const readOnly=Boolean(record) && chars(plain(record.content))>MEMORY_CONTENT_MAX;
+  Object.assign(memoryDialog,{open:true,mode:record?'edit':'create',id:record?record.id:0,readOnly,opener});
+  memoryInputs.kind.value=MEMORY_KINDS.includes(record?.kind)?record.kind:MEMORY_KINDS[0];
+  for(const name of ['title','content','trigger_text','schedule_time','watch_app'])memoryInputs[name].value=plain(record?.[name]);
+  memoryInputs.due_at.value=plain(record?.due_at).replace('T',' ');
+  for(const name of Object.keys(MEMORY_RULES))setMemoryError(name,'');
+  for(const input of Object.values(memoryInputs))input.readOnly=readOnly;
+  memoryInputs.kind.disabled=readOnly;
+  $('memoryReadOnly').hidden=!readOnly;$('memorySave').hidden=readOnly;
+  $('memoryCancel').textContent=readOnly?'Fechar':'Cancelar';
+  $('memoryDialogTitle').textContent=readOnly?'Memória (só leitura)':record?'Editar memória':'Nova memória';
+  $('memorySave').textContent=record?'Salvar alterações':'Criar memória';
+  $('memoryFormNotice').textContent='';
+  memoryConditional();memoryCount();
+  memoryDialog.initial=JSON.stringify(memoryValues());
+  $('memoryDialog').hidden=false;syncMemoryInert();updateMemoryControls();
+  $('memoryDialog').querySelector('.modal-body').scrollTop=0;
+  (readOnly?memoryInputs.title:memoryInputs.kind).focus({preventScroll:true});
+}
+function closeMemoryForm({force=false}={}) {
+  if(!memoryDialog.open)return;
+  if(!force && memoryDirty() && !window.confirm('Fechar sem salvar? As alterações desta memória vão se perder.'))return;
+  memoryDialog.open=false;$('memoryDialog').hidden=true;syncMemoryInert();
+  const back=memoryDialog.opener;memoryDialog.opener=null;
+  if(back?.isConnected && back.offsetParent)back.focus({preventScroll:true});
+}
+async function submitMemory(type,payload) {
+  if(pendingMemory)return;
+  const action=type.slice('memory_'.length),where=memoryDialog.open?$('memoryFormNotice'):$('memoryNotice');
+  pendingMemory={action,sequence:memoryReceiptSequence};
+  where.textContent={open:'Abrindo a memória…',forget:'Apagando…'}[action] || 'Salvando…';
+  clearTimeout(memoryPendingTimer);updateMemoryControls();
+  const accepted=await command(type,payload);
+  if(!accepted){pendingMemory=null;where.textContent='Comando não recebido. Tente novamente.';}
+  else if(pendingMemory) {
+    memoryPendingTimer=setTimeout(()=>{
+      if(!pendingMemory)return;
+      pendingMemory=null;where.textContent='A alteração não foi confirmada. Tente novamente.';updateMemoryControls();
+    },8000);
+  }
+  updateMemoryControls();
+}
+function finishMemoryCommand(receipt) {
+  const {action}=pendingMemory;pendingMemory=null;clearTimeout(memoryPendingTimer);
+  const message=plain(receipt.message) || (receipt.ok?'Feito.':'Não foi possível salvar a memória.');
+  if(action==='open' && receipt.action==='open' && receipt.ok && receipt.record && typeof receipt.record==='object') {
+    $('memoryNotice').textContent='';openMemoryForm(receipt.record,$('memoryEdit'));
+  } else if(memoryDialog.open && !receipt.ok) $('memoryFormNotice').textContent=message;   // o que foi digitado fica
+  else {
+    if(receipt.ok)closeMemoryForm({force:true});
+    if(action==='create' && receipt.ok && Number.isSafeInteger(receipt.id))memorySelectKey=`memoria:${receipt.id}`;
+    if(action==='create' || action==='forget')$('recordsNotice').textContent=message;
+    if(action!=='create')$('memoryNotice').textContent=message;
+  }
+  updateMemoryControls();
+}
+$('memoryNew').addEventListener('click',()=>openMemoryForm());
+$('memoryEdit').addEventListener('click',()=>{const node=nodeByKey(selectedKey);if(eligibleMemory(node))void submitMemory('memory_open',{id:node.memory_id});});
+$('memoryForget').addEventListener('click',()=>{
+  const node=nodeByKey(selectedKey);if(!eligibleMemory(node) || pendingMemory)return;
+  if(!window.confirm(`Apagar «${node.title}» de vez? Vão junto as ligações dela e o histórico de aprendizado. Não dá para desfazer.`))return;
+  void submitMemory('memory_forget',{id:node.memory_id,confirmed:true});
+});
+$('memoryForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  if(memoryDialog.readOnly || pendingMemory)return;
+  const values=memoryValues(),active=['title','content',...(values.kind==='rotina'?['trigger_text','schedule_time','watch_app']:[]),...(values.kind==='lembrete'?['due_at']:[])];
+  const failed=Object.keys(MEMORY_RULES).filter(name=>{const text=active.includes(name)?MEMORY_RULES[name](values[name]):'';setMemoryError(name,text);return Boolean(text);});
+  if(failed.length) {
+    $('memoryFormNotice').textContent=failed.length===1?'Corrija o campo marcado antes de salvar.':`Corrija os ${failed.length} campos marcados antes de salvar.`;
+    memoryInputs[failed[0]].focus();return;
+  }
+  void submitMemory(memoryDialog.mode==='edit'?'memory_update':'memory_create',memoryDialog.mode==='edit'?{id:memoryDialog.id,...values}:values);
+});
+for(const [name,input] of Object.entries(memoryInputs))input.addEventListener('input',()=>{
+  if(name==='kind')memoryConditional();else setMemoryError(name,'');
+  if(name==='content')memoryCount();
+});
+$('memoryCancel').addEventListener('click',()=>closeMemoryForm());
+$('memoryClose').addEventListener('click',()=>closeMemoryForm());
+$('memoryBackdrop').addEventListener('click',()=>closeMemoryForm());
+// Esc fecha sem salvar (e pergunta se houver alteração) e não chega ao Esc da Central; Tab fica dentro do diálogo.
+$('memoryDialog').addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMemoryForm();return;}
+  if(event.key!=='Tab')return;
+  const items=[...$('memoryDialog').querySelectorAll('button,input,select,textarea')].filter(item=>!item.disabled && !item.closest('[hidden]')),first=items[0],last=items.at(-1);
+  if(event.shiftKey && document.activeElement===first){event.preventDefault();last.focus();}
+  else if(!event.shiftKey && document.activeElement===last){event.preventDefault();first.focus();}
 });
 function normalizeSnapshot(snapshot) {
   const actualNodes=unique(Array.isArray(snapshot.nodes)?snapshot.nodes:[],'key').map(n => ({...n,key:String(n.key),title:plain(n.title || n.key)})).sort(compare).slice(0,LIMIT);
@@ -578,6 +715,11 @@ function applyState(snapshot) {
       finishGroupCommand(groupReceipt);
     }
   }
+  const memoryReceipt=state.memory_result;
+  if(Number.isSafeInteger(memoryReceipt?.sequence) && memoryReceipt.sequence>memoryReceiptSequence) {
+    memoryReceiptSequence=memoryReceipt.sequence;
+    if(pendingMemory && memoryReceipt.sequence>pendingMemory.sequence)finishMemoryCommand(memoryReceipt);
+  }
   const receipt=state.relation_result;
   if(Number.isSafeInteger(receipt?.sequence) && receipt.sequence>relationReceiptSequence) {
     relationReceiptSequence=receipt.sequence;
@@ -625,6 +767,7 @@ function applyState(snapshot) {
     if(selectedKey && !nodeByKey(selectedKey)) selectedKey='';
     updateGroupFilter(); renderTree(); const diff=graphDiff; rebuildGraph(); renderDetails();renderGroupPanel();updateSelectedContext();
     if(openAfterRebuild){const key=openAfterRebuild;openAfterRebuild='';if(groupInfo(key))openGroupPanel(key);}
+    if(memorySelectKey && nodeByKey(memorySelectKey)){const key=memorySelectKey;memorySelectKey='';selectAndFlyToNode(key);$('memoryNotice').textContent=$('recordsNotice').textContent;}
     if(diff)announceDiff(diff);
   }
   renderMessages();
@@ -891,6 +1034,7 @@ function selectAndFlyToNode(nodeKey) {
 
 function selectNode(key,notify=true) {
   const node=nodeByKey(key);
+  if(key!==selectedKey)$('memoryNotice').textContent='';
   if(node && groupPanelKey){groupPanelKey='';renderGroupPanel();}   // painel de grupo e de registro não ficam juntos
   selectedKey=node?key:'';renderTree();renderDetails();applyGraphVisibility();updateSelectedContext();
   // Set camera focus target to selected node position
@@ -1082,6 +1226,7 @@ function renderDetails() {
   ui.detailKind.textContent=displayKind(plain(node.node_type || node.kind || 'Registro')).toLocaleUpperCase('pt-BR');ui.detailTitle.textContent=node.title;
   ui.detailMeta.textContent=[node.source,node.kind].map(v=>displayKind(plain(v))).filter(Boolean).join(' · ');
   ui.detailContent.textContent=plain(node.content) || 'Este registro não contém texto adicional.';
+  $('memoryActions').hidden=!eligibleMemory(node);
   const evidence=plain(node.evidence);ui.detailEvidence.textContent=evidence;ui.evidenceLabel.hidden=!evidence;ui.detailEvidence.hidden=!evidence;
   ui.detailAssociations.replaceChildren(...memberships(node.key).map(e=>{const tag=el('span','association-tag',groupName(e.group_key));tag.title=[plain(e.basis),plain(e.value)].filter(Boolean).join(': ');return tag;}));
   
@@ -1282,7 +1427,7 @@ function setLayout(next) {
   // Retain the DOM, draft, selection, graph, camera orbit and renderer. Hidden
   // compact chat must not overwrite the last visible conversation scroll state.
   if(layout!=='compact')retainedChatScroll={top:ui.messages.scrollTop,atBottom:ui.messages.scrollHeight-ui.messages.scrollTop-ui.messages.clientHeight<75};
-  layout=next;compactMenuOpen=false;closeHubSilently();document.documentElement.dataset.layout=layout;
+  layout=next;compactMenuOpen=false;closeHubSilently();document.documentElement.dataset.layout=layout;syncMemoryInert();
   for(const mode of Object.keys(LAYOUT_NAMES)) {
     const active=layout===mode;
     for(const button of [$(`${mode}Top`),$(mode==='compact'?'compactMenuMode':`${mode}Menu`)]) {
@@ -1649,6 +1794,7 @@ ui.motionButton.addEventListener('click',toggleMotion);$('motionMenu').addEventL
 document.addEventListener('keydown',event=>{
   // Configurações: com a tela aberta, Esc, "/" e Tab vindos de fora dela ficam com a tela.
   if(settingsUi.handleDocumentKey(event))return;
+  if(memoryDialog.open && event.key==='Escape'){event.preventDefault();closeMemoryForm();return;}
   if(event.key==='/' && layout==='central' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){event.preventDefault();ui.search.focus();}
   if(event.key==='Escape') {
     if(hubOpen){event.preventDefault();setHub(false,{focus:true});}
@@ -2484,6 +2630,7 @@ window.__centralDiagnostics=()=>({
   },
   relationReceipt:state.relation_result?{sequence:state.relation_result.sequence,ok:state.relation_result.ok,message:plain(state.relation_result.message)}:null,
   relationPending:Boolean(pendingRelation),identity:'orbital-reticle-v1',
+  memoryForm:{open:memoryDialog.open,mode:memoryDialog.mode,id:memoryDialog.id,readOnly:memoryDialog.readOnly,dirty:memoryDirty(),pending:pendingMemory?.action || null,receiptSequence:memoryReceiptSequence},
   // Configurações: aberta, seção, linhas, resultados da busca e pedidos em andamento.
   settingsScreen:settingsUi.diagnostics(),
   // 11B/3A/4A/2A: o que foi pedido à janela, o alfinete, o balão e o último gesto na orbe.
@@ -2599,34 +2746,6 @@ window.jarvisTree = {
     if (state.pitch !== undefined) targetPitch = state.pitch;
     if (state.distance !== undefined) targetDistance = state.distance;
     return { ok: true };
-  },
-
-  // Memory creation
-  createMemory: async (options) => {
-    const { memory_type, title, content, source = 'jarvisTree' } = options || {};
-    if (!memory_type || !title || !content) {
-      return { ok: false, error: 'Parâmetros obrigatórios: memory_type, title, content' };
-    }
-    try {
-      const response = await command('create_memory', { memory_type, title, content, source });
-      return { ok: true, response };
-    } catch (error) {
-      return { ok: false, error: error.message };
-    }
-  },
-
-  // Group/subgroup creation
-  createGroup: async (options) => {
-    const { name, key, parent_key } = options || {};
-    if (!name || !name.trim()) {
-      return { ok: false, error: 'Nome do grupo obrigatório' };
-    }
-    try {
-      const response = await command('create_group', { name: name.trim(), key, parent_key });
-      return { ok: true, response };
-    } catch (error) {
-      return { ok: false, error: error.message };
-    }
   }
 };
 

@@ -19,6 +19,7 @@ import threading
 from typing import Any
 
 import settings_schema
+from memory import KINDS as _MEMORY_KINDS
 
 
 MAX_SNAPSHOT_BYTES = 1024 * 1024
@@ -163,6 +164,35 @@ def _settings_action_id(item: Any) -> None:
         item.encode("utf-8")
     except UnicodeEncodeError:
         raise ValueError("invalid settings_action id") from None
+
+
+# Memória pela Central: campos exatos e limites em caracteres; as regras do domínio ficam em memory.py.
+_MEMORY_TEXT_LIMITS = {"title": 120, "content": 1000, "trigger_text": 200, "due_at": 16,
+                       "schedule_time": 5, "watch_app": 120}
+_MEMORY_FIELDS = {"memory_open": {"type", "id"},
+                  "memory_create": {"type", "kind", *_MEMORY_TEXT_LIMITS},
+                  "memory_update": {"type", "id", "kind", *_MEMORY_TEXT_LIMITS},
+                  "memory_forget": {"type", "id", "confirmed"}}
+
+
+def _memory_command_ok(command: dict) -> None:
+    fields = _MEMORY_FIELDS[command["type"]]
+    if set(command) != fields:
+        raise ValueError("invalid memory command")
+    if "id" in fields and (type(command["id"]) is not int or command["id"] < 1):
+        raise ValueError("invalid memory id")
+    if "confirmed" in fields and command["confirmed"] is not True:
+        raise ValueError("memory_forget needs confirmed true")
+    if "kind" in fields and (type(command["kind"]) is not str or command["kind"] not in _MEMORY_KINDS):
+        raise ValueError("invalid memory kind")
+    for field, limit in _MEMORY_TEXT_LIMITS.items():
+        if field not in fields:
+            continue
+        value = command[field]
+        minimum = 1 if field in ("title", "content") else 0
+        if type(value) is not str or not minimum <= len(value) <= limit:
+            raise ValueError("invalid memory field")
+        value.encode("utf-8")
 
 
 def _command(body: bytes) -> dict:
@@ -328,6 +358,8 @@ def _command(body: bytes) -> dict:
             raise ValueError("invalid settings_action command")
         if takes_id:
             _settings_action_id(command["id"])
+    elif kind in _MEMORY_FIELDS:
+        _memory_command_ok(command)
     else:
         raise ValueError("unknown command")
     return command

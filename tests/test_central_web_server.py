@@ -232,6 +232,47 @@ class CentralWebServerTests(unittest.TestCase):
         body = json.dumps({"type": "send", "text": "é" * 5000}, ensure_ascii=False).encode("utf-8")
         self.assertEqual(413, self.request("POST", "/api/command", body)[0])
 
+    def test_memory_commands_exact_fields_and_limits(self):
+        base = {"type": "memory_create", "kind": "preferencia", "title": "T", "content": "C",
+                "trigger_text": "", "due_at": "", "schedule_time": "", "watch_app": ""}
+        aceitos = [
+            {"type": "memory_open", "id": 1},
+            base,
+            {**base, "title": "t" * 120, "content": "é" * 1000, "kind": "rotina",
+             "trigger_text": "g" * 200, "schedule_time": "08:30", "watch_app": "a" * 120},
+            {**base, "kind": "lembrete", "due_at": "2026-12-01T09:00"},
+            {**base, "type": "memory_update", "id": 3},
+            {"type": "memory_forget", "id": 9, "confirmed": True},
+        ]
+        for command in aceitos:
+            with self.subTest(command=command["type"]):
+                self.assertEqual(202, self.request("POST", "/api/command", command)[0])
+                self.assertEqual([command], self.server.drain_commands())
+        recusados = [
+            {**base, "extra": 1},
+            {"type": "memory_open", "id": True},
+            {"type": "memory_open", "id": 0},
+            {"type": "memory_open", "id": "3"},
+            {"type": "memory_open", "id": 1, "confirmed": True},
+            {**base, "title": ""},
+            {**base, "title": "t" * 121},
+            {**base, "content": "c" * 1001},
+            {**base, "kind": "turbo"},
+            {**base, "kind": 1},
+            {**base, "due_at": "2" * 17},
+            {**base, "title": "\ud800"},
+            {**base, "type": "memory_update", "id": False},
+            {**base, "type": "memory_update"},
+            {"type": "memory_forget", "id": 9},
+            {"type": "memory_forget", "id": 9, "confirmed": False},
+            {"type": "memory_forget", "id": 9, "confirmed": 1},
+            {"type": "memory_forget", "id": 0, "confirmed": True},
+        ]
+        for command in recusados:
+            with self.subTest(command=command):
+                self.assertEqual(400, self.request("POST", "/api/command", command)[0])
+        self.assertEqual([], self.server.drain_commands())
+
     def test_conversation_mode_closed_list_exact_fields(self):
         for mode in ("economico", "ao_vivo", "local"):
             command = {"type": "conversation_mode", "mode": mode}

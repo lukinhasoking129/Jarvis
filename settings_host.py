@@ -14,6 +14,7 @@ import settings_conexoes
 import settings_conversa
 import settings_memoria
 import settings_schema
+import settings_sistema
 import settings_voce
 import settings_voz
 
@@ -27,6 +28,7 @@ SECTION_MODULES = {
     "voce": settings_voce,
     "aparencia": settings_aparencia,
     "memoria": settings_memoria,
+    "sistema": settings_sistema,
 }
 
 NOT_YET = "Esta opção ainda não muda pela Central. Use a janela antiga por enquanto."

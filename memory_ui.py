@@ -24,9 +24,6 @@ from desktop_theme import BG, PANEL, CYAN, FG, MUTED, BORDER
 
 COLORS = {"bg": PANEL, "fg": FG, "muted": MUTED,
           "accent": CYAN, "input": BG, "error": "#ffaaaa"}
-CONSOLIDATION_UNAVAILABLE = (
-    "Consolidação desativada: o consolidator usa campos de histórico incompatíveis "
-    "com este banco; não é seguro executá-lo aqui.")
 STATUS_LABELS = {"active": "Ativa", "done": "Concluída", "pending": "Pendente",
                  "approved": "Aprovada", "rejected": "Rejeitada"}
 
@@ -252,17 +249,12 @@ class MemoryLearningDialog:
         self.refresh_button.pack(side="left")
         self.metrics_button = _button(footer, "Métricas (logs)", self._show_metrics)
         self.metrics_button.pack(side="left", padx=5)
-        self.consolidation_button = _button(footer, "Consolidar (indisponível)", lambda: None)
-        self.consolidation_button.state(["disabled"])
-        self.consolidation_button.pack(side="left")
         self.close_button = _button(footer, "Fechar", self.close)
         self.close_button.pack(side="right")
         self._controls.extend((self.refresh_button, self.metrics_button))
-        self.unavailable = _label(self.body, text=CONSOLIDATION_UNAVAILABLE, wraplength=760)
-        self.unavailable.grid(row=4, column=0, sticky="ew", pady=(5, 0))
         self.status = tk.StringVar(master=self.dialog, value="Carregando dados locais…")
         self.status_label = _label(self.body, textvariable=self.status, wraplength=760)
-        self.status_label.grid(row=5, column=0, sticky="ew", pady=(4, 0))
+        self.status_label.grid(row=4, column=0, sticky="ew", pady=(4, 0))
         self.body.bind("<Configure>", self._resize, add="+")
 
     def _mode_text(self):
@@ -386,7 +378,7 @@ class MemoryLearningDialog:
 
     def _resize(self, event):
         width = max(100, event.width - 20)
-        for widget in (self.explanation, self.unavailable, self.status_label):
+        for widget in (self.explanation, self.status_label):
             widget.configure(wraplength=width)
 
     def select_tab(self, name):

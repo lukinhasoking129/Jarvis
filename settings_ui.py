@@ -10,18 +10,19 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from desktop_theme import BG, PANEL, CYAN, FG, MUTED, BORDER, install_theme, style_tree
+import appearance
 
 
 SECTIONS = {
-    "connection": ("Conexão", "Nuvem e autenticação", "configure_connection",
+    "connection": ("Conexões e contas", "Nuvem e autenticação", "configure_connection",
                    "Escolha sua conexão", "Credenciais e projeto, sob seu controle."),
-    "providers": ("Provedores", "Inteligência local", "configure_providers",
+    "providers": ("Conversa e modelo", "Inteligência local", "configure_providers",
                   "Inteligência, do seu jeito", "Confira as opções locais e a disponibilidade de cada rota."),
-    "audio": ("Áudio", "Entrada e voz", "configure_audio",
+    "audio": ("Voz e áudio", "Entrada e voz", "configure_audio",
               "Uma conversa mais natural", "Ajuste a entrada, a voz e o tempo entre as suas frases."),
-    "experience": ("Sistema", "Presença e privacidade", "configure_experience",
+    "experience": ("Permissões e sistema", "Presença e privacidade", "configure_experience",
                    "Seu espaço. Suas regras.", "Controle presença, permissões e o que o Jarvis pode perceber."),
-    "knowledge": ("Conhecimento", "Arquivos autorizados", "configure_knowledge",
+    "knowledge": ("Memória e conhecimento", "Arquivos autorizados", "configure_knowledge",
                   "Contexto com permissão", "Somente as pastas que você autorizar entram no índice local."),
 }
 _ALIASES = {"system": "experience", "sistema": "experience", "conexão": "connection",
@@ -33,6 +34,10 @@ def _section(value):
     if value not in SECTIONS:
         raise ValueError(f"Seção de configurações inválida: {value!r}")
     return value
+
+
+def window_title(app):
+    return f"Configurações (recuperação) · {appearance.assistant_name(app)}"
 
 
 class SettingsWindow:
@@ -49,7 +54,7 @@ class SettingsWindow:
         self._footer_width = None
         self._previous_grab = app.root.grab_current()
         self.dialog = tk.Toplevel(app.root)
-        self.dialog.title("Configurações • Jarvis")
+        self.dialog.title(window_title(app))
         self.dialog.configure(bg=BG)
         screen_w, screen_h = self.dialog.winfo_screenwidth(), self.dialog.winfo_screenheight()
         width, height = min(1000, screen_w - 60), min(680, screen_h - 80)
@@ -74,7 +79,7 @@ class SettingsWindow:
         tk.Label(header, text="J /", bg=BG, fg=CYAN, font=("Segoe UI", 19, "bold")).pack(side="left")
         tk.Label(header, text="  CONFIGURAÇÕES", bg=BG, fg=FG,
                  font=("Segoe UI", 11, "bold")).pack(side="left")
-        tk.Label(header, text="SEU ASSISTENTE, SEU CONTROLE", bg=BG, fg=MUTED,
+        tk.Label(header, text="JANELA DE RECUPERAÇÃO", bg=BG, fg=MUTED,
                  font=("Segoe UI", 8)).pack(side="right")
         self.workspace = tk.Frame(self.dialog, bg=BG)
         self.workspace.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
@@ -131,7 +136,7 @@ class SettingsWindow:
                 child.destroy()
         self.section = section
         label, _detail, _method, default_title, default_subtitle = SECTIONS[section]
-        self.eyebrow.configure(text=f"PREFERÊNCIAS  /  {label.upper()}")
+        self.eyebrow.configure(text=f"RECUPERAÇÃO  /  {label.upper()}")
         self.title.configure(text=title or default_title)
         self.subtitle.configure(text=subtitle or default_subtitle)
         self.canvas.yview_moveto(0)
@@ -212,6 +217,11 @@ class SettingsWindow:
                 self.navigation.grid_configure(row=0, column=0, columnspan=1, sticky="ns", padx=(0, 16), pady=0)
                 self.surface.grid_configure(row=0, column=1, columnspan=1)
             self._update_navigation()
+        # Compacto: os nomes longos (iguais aos da web) quebram em duas linhas em vez de ficarem cortados.
+        wrap = max(60, self.workspace.winfo_width() // len(self.nav_buttons) - 24) if self._compact else 0
+        for button in self.nav_buttons.values():
+            if str(button.cget("wraplength")) != str(wrap):
+                button.configure(wraplength=wrap)
         width = max(180, self.surface.winfo_width() - 52)
         self.title.configure(wraplength=width)
         self.subtitle.configure(wraplength=width)

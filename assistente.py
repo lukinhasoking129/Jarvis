@@ -29,9 +29,10 @@ from personality import ProfileStore, compose_prompt
 from system_prompts import get_system_prompt
 from memory_ui import show_memory_learning_dialog
 from autonomous_metrics import init_metrics_logger, get_metrics_logger
-from desktop import GlobalHotkey, StartupManager, TrayController
+from desktop import GlobalHotkey, ShortcutManager, StartupManager, TrayController
 from wakeword import WakeWordEngine, model_path
 import appearance
+import connection_key
 import assistant_names
 
 
@@ -288,7 +289,8 @@ class App:
             project=str(settings.get("project", os.environ.get("GOOGLE_CLOUD_PROJECT", ""))),
             auth_mode=str(settings.get("auth_mode", "adc")),
             credentials_path=str(settings.get("credentials_path", "")),
-            api_key=os.environ.get("GEMINI_API_KEY" if mode == "gemini" else "VERTEX_API_KEY", ""))
+            api_key=os.environ.get("GEMINI_API_KEY" if mode == "gemini" else "VERTEX_API_KEY", "")
+            or connection_key.load(DATA_DIR, mode))
         self.connection_label = tk.StringVar()
         self.speak_enabled = tk.BooleanVar(value=self.saved_speak_enabled)
         self.status = tk.StringVar(value="Pronto. Use Configurar conexão para selecionar seu acesso à IA.")
@@ -331,6 +333,8 @@ class App:
         self._pipeline_tools_policy = {}
         self.drag_origin = None
         self.startup = StartupManager(Path(__file__), name=appearance.assistant_name(self))
+        self.shortcuts = ShortcutManager(Path(__file__), DATA_DIR / "atalhos.json",
+                                         name=appearance.assistant_name(self))
         try:
             # Ligada: regrava o .cmd com o Python e o script atuais (ex.: projeto movido).
             self.startup.refresh()
@@ -386,9 +390,9 @@ class App:
         header.bind("<B1-Motion>", self.drag_window)
         brand = tk.Frame(header, bg=BG)
         brand.pack(side="left", padx=14)
-        tk.Label(brand, text="J A R V I S", fg=CYAN, bg=BG,
+        tk.Label(brand, text=" ".join(appearance.assistant_name(self).upper()), fg=CYAN, bg=BG,
                  font=("Segoe UI Semibold", 15)).pack(anchor="w")
-        tk.Label(brand, text="ESPAÇO PESSOAL  /  0.15.2", fg=MUTED, bg=BG,
+        tk.Label(brand, text="RECUPERAÇÃO", fg=MUTED, bg=BG,
                  font=("Segoe UI", 7)).pack(anchor="w")
         for widget in brand.winfo_children():
             widget.bind("<ButtonPress-1>", self.start_drag)
@@ -444,19 +448,19 @@ class App:
         toolbar.grid(row=1, column=0, sticky="ew", pady=(4, 4))
         for column in range(3):
             toolbar.columnconfigure(column, weight=1, uniform="tools")
-        self.connection_button = ttk.Button(toolbar, text="Conexão",
+        self.connection_button = ttk.Button(toolbar, text="Conexões",
             command=self.configure_connection, style="Jarvis.TButton")
         self.connection_button.grid(row=0, column=0, sticky="ew", padx=(0, 2), pady=1)
-        self.providers_button = ttk.Button(toolbar, text="Modelos",
+        self.providers_button = ttk.Button(toolbar, text="Modelo",
             command=self.configure_providers, style="Jarvis.TButton")
         self.providers_button.grid(row=0, column=1, sticky="ew", padx=2, pady=1)
-        self.audio_button = ttk.Button(toolbar, text="Áudio", command=self.configure_audio,
+        self.audio_button = ttk.Button(toolbar, text="Voz", command=self.configure_audio,
                                        style="Jarvis.TButton")
         self.audio_button.grid(row=0, column=2, sticky="ew", padx=(2, 0), pady=1)
         self.memory_button = ttk.Button(toolbar, text="Memória", command=self.configure_memory,
                                         style="Jarvis.TButton")
         self.memory_button.grid(row=1, column=0, sticky="ew", padx=(0, 2), pady=1)
-        self.experience_button = ttk.Button(toolbar, text="Preferências",
+        self.experience_button = ttk.Button(toolbar, text="Configurações",
             command=self.configure_experience, style="Jarvis.TButton")
         self.experience_button.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(2, 0), pady=1)
 
@@ -1377,8 +1381,6 @@ class App:
                    command=lambda: self.configure_night_study(owner=dialog)).pack(anchor="w", pady=3)
         ttk.Button(action_row, text="Galáxia 3D de conhecimento…",
                    command=self.configure_galaxy).pack(anchor="w", pady=3)
-        ttk.Button(action_row, text="Consolidação suspensa",
-                   command=lambda: self.run_manual_memory_consolidation(dialog)).pack(anchor="w", pady=3)
 
         def save():
             current = {"screen": self.live_screen_enabled.get(),
@@ -1567,17 +1569,6 @@ class App:
             self.prompt.delete("1.0", "end")
             self.prompt.insert("1.0", prompt)
             self.send()
-
-    def run_memory_consolidation(self):
-        """Unsafe legacy writes are suspended until their schema/atomicity audit."""
-        self.status.set("Consolidação automática suspensa; memórias preservadas. Use revisão manual.")
-
-    def run_manual_memory_consolidation(self, parent_dialog):
-        """Never call the incompatible legacy consolidator against the user's DB."""
-        messagebox.showinfo("Consolidação suspensa",
-                            "A consolidação antiga é incompatível com o histórico atual. "
-                            "Nenhuma memória foi alterada. Revise itens pela janela MEMÓRIA.",
-                            parent=parent_dialog)
 
     def configure_audio(self):
         if self.busy:
