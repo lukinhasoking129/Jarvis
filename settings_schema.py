@@ -223,6 +223,7 @@ ACTIONS: dict = {
     "pipeline_test": ("conversa", False),
     "pick_credentials": ("conexoes", False),
     "google_connect": ("conexoes", True),
+    "google_client_replace": ("conexoes", False),
     "google_disconnect": ("conexoes", False),
     "devices_refresh": ("voz", False),
     "mic_test": ("voz", False),
