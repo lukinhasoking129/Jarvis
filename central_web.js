@@ -2038,8 +2038,12 @@ function initScene() {
     bindCamera();startAnimation();
   } catch(error) { geometryError=error.message;ui.webglError.hidden=false;ui.identifier.style.opacity='.35'; }
 }
+// O Compacto cresce por zoom (main.cjs): o devicePixelRatio sobe e o canvas precisa acompanhar, senão fica borrado.
+// Fora do Compacto o teto de 1,5 segura o custo da cena grande; no Compacto a janela tem no máximo 480 px.
+const scenePixelRatio=()=>layout==='compact'?(devicePixelRatio || 1):Math.min(devicePixelRatio || 1,1.5);
 function resize() {
   if(!renderer || !camera)return;const width=ui.viewport.clientWidth,height=ui.viewport.clientHeight;if(!width || !height)return;
+  renderer.setPixelRatio(scenePixelRatio());
   camera.aspect=width/height;camera.updateProjectionMatrix();renderer.setSize(width,height,false);
 }
 const resizeObserver=new ResizeObserver(resize);resizeObserver.observe(ui.viewport);
@@ -2577,6 +2581,8 @@ camera.updateMatrixWorld(true);
     updateIdentifier();
     // Collision sorting and 150 DOM labels are unnecessary every render.
     if(now-lastLabels>=120){updateLabels();lastLabels=now;}
+    // Zoom muda o devicePixelRatio sem mudar o tamanho em CSS: o ResizeObserver não vê, e o aviso do matchMedia pode atrasar.
+    if(renderer.getPixelRatio()!==scenePixelRatio())resize();
     renderer.render(scene,camera);renderedFrames++;
     if(now-lastUi>200){updateActivity();lastUi=now;}
   }
