@@ -14,7 +14,7 @@ SECTIONS = ("voce", "aparencia", "conversa", "conexoes", "voz", "ativacao", "mem
             "permissoes", "sistema")
 KINDS = ("bool", "number", "integer", "choice", "text")
 APPLIES = ("agora", "proxima_conversa", "reinicio")
-STORES = ("audio.json", "sessao", "startup")
+STORES = ("audio.json", "sessao", "startup", "atalhos")
 
 
 @dataclass(frozen=True)
@@ -155,6 +155,11 @@ OPTIONS: tuple = (
            "audio.json", "agora", handler="app", attr="compact_on_top"),
     Option("startup_enabled", "sistema", "bool", "Iniciar junto com o Windows",
            "startup", "agora", handler="startup"),
+    # Lote E (3e): atalhos criados pelo programa; desligar remove só o atalho que ele criou.
+    Option("desktop_shortcut", "sistema", "bool", "Atalho na área de trabalho",
+           "atalhos", "agora"),
+    Option("start_menu_shortcut", "sistema", "bool", "Atalho no menu Iniciar",
+           "atalhos", "agora"),
 )
 
 GROUPS: tuple = (
@@ -233,6 +238,7 @@ ACTIONS: dict = {
     "weather_city_search": ("voce", True),
     "weather_city_choose": ("voce", True),
     "test_search": ("memoria", True),
+    "saved_key_delete": ("conexoes", False),
 }
 
 _OPTION_INDEX = {opcao.key: opcao for opcao in OPTIONS}

@@ -6,6 +6,7 @@ reads/actions happen in tick() on the App owner. Audio callbacks publish plain d
 from __future__ import annotations
 
 from collections import deque
+import datetime as dt
 import math
 import json
 from pathlib import Path
@@ -14,7 +15,7 @@ import time
 
 from cinematic_ui import graph_page, make_nodes
 from group_store import GroupStore
-from memory import MemoryError
+from memory import MemoryError, MemoryStore, _normalize
 from memory_relations import MemoryRelations
 from native_wrapper import launch_native_app
 import appearance
@@ -94,6 +95,7 @@ def initialize(app):
     except Exception:
         app._central_groups = None
     app._central_group_result = {'sequence': 0, 'ok': False, 'message': ''}
+    app._central_memory_result = {'sequence': 0, 'ok': False, 'message': ''}
     # Initialize system metrics collector (background daemon thread)
     init_system_metrics(app)
     settings_host.initialize(app)
@@ -253,7 +255,7 @@ def _visible_memory_keys(app, page):
     return {row['id']: candidates[row['id']] for row in rows}
 
 
-# "Configurar" do Estudo abre a seção Memória das Configurações na própria Central (D8).
+# Ações do Hub que abrem janelas Tk: Skills, Evolução e Especialistas.
 _HUB_OPEN = {'open_skills': 'configure_advanced', 'open_evolution': 'configure_evolution',
              'open_specialists': 'configure_specialists'}
 _HUB_TTL = 2.0
@@ -575,6 +577,8 @@ def snapshot(app):
             'messages_truncated': app._central_message_count > len(app._central_messages),
             'send_result': dict(app._central_send_result),
             'relation_result': dict(app._central_relation_result),
+            'memory_result': dict(getattr(app, '_central_memory_result', None)
+                                  or {'sequence': 0, 'ok': False, 'message': ''}),
              'focus_sequence': app._central_focus_sequence,
              'desktop_visible': app._central_desktop_visible,
              'layout': app._central_layout,
@@ -725,6 +729,77 @@ def _group_command(app, command):
         receipt['message'] = 'Não foi possível salvar as alterações de grupo.'
 
 
+_RECORD_FIELDS = ('id', 'kind', 'title', 'content', 'trigger_text', 'due_at',
+                  'schedule_time', 'watch_app', 'status')
+
+
+def _memory_values(command):
+    """Campos validados pela regra do domínio, a mesma do editor Tk (sem importar tkinter aqui)."""
+    kind = command['kind']
+    title, content, trigger, due, schedule, watch_app = MemoryStore._validated(
+        kind, command['title'], command['content'],
+        command['trigger_text'] if kind == 'rotina' else '',
+        command['due_at'] or None, command['schedule_time'], command['watch_app'])
+    return dict(kind=kind, title=title, content=content, trigger_text=trigger,
+                due_at=due, schedule_time=schedule, watch_app=watch_app)
+
+
+def _memory_exists(store, kind, title):
+    """Mesmo tipo e título normalizado: o upsert substituiria o registro em silêncio."""
+    with store.connect() as db:
+        return db.execute('SELECT 1 FROM memories WHERE kind=? AND normalized_title=?',
+                          (kind, _normalize(title))).fetchone() is not None
+
+
+def _memory_command(app, command):
+    """Abrir, criar, editar e apagar memória pela Central; sempre devolve o recibo memory_result."""
+    previous = getattr(app, '_central_memory_result', None) or {'sequence': 0}
+    action = command['type'].split('_', 1)[1]
+    receipt = {'sequence': int(previous.get('sequence', 0)) + 1, 'ok': False, 'action': action,
+               'id': command.get('id'), 'message': 'Não foi possível salvar a memória.'}
+    app._central_memory_result = receipt
+    try:
+        store = getattr(app, 'memory', None)
+        if store is None:
+            raise ValueError('Memória indisponível no momento.')
+        app.workspace._drain_events()
+        if action == 'create':
+            values = _memory_values(command)
+            if _memory_exists(store, values['kind'], values['title']):
+                raise ValueError('Já existe uma memória com esse tipo e título. Edite a existente.')
+            receipt['id'] = store.upsert(**values, source='manual')['id']
+            receipt['message'] = f"Memória criada: {values['title']}."
+        else:
+            identifier = command['id']
+            # Só registro visível na página; apagar um id inexistente cai na mensagem própria do apagar.
+            if identifier not in _visible_memory_keys(app, app.workspace.current_page) and not (
+                    action == 'forget' and store.get(identifier) is None):
+                raise ValueError('Selecione uma memória visível nesta página.')
+            if action == 'open':
+                record = store.get(identifier)
+                if record is None:
+                    raise ValueError('Memória não encontrada.')
+                receipt['record'] = {field: record[field] for field in _RECORD_FIELDS}
+                receipt['message'] = 'Memória aberta.'
+            elif action == 'update':
+                values = _memory_values(command)
+                store.update(identifier, **values)
+                receipt['message'] = 'Memória salva.'
+                if (values['kind'] == 'lembrete' and values['due_at']
+                        and dt.datetime.fromisoformat(values['due_at']) <= dt.datetime.now()):
+                    receipt['message'] += ' A data já passou: o lembrete vai aparecer de novo.'
+            else:
+                if store.forget_by_id(identifier) is not True:
+                    raise ValueError('Memória não encontrada; nada foi apagado.')
+                receipt['message'] = 'Memória apagada.'
+        receipt['ok'] = True
+    except (MemoryError, ValueError) as exc:
+        receipt['message'] = str(exc)
+    except Exception:
+        # Nunca devolver caminho de arquivo nem detalhe interno ao navegador.
+        receipt['message'] = 'Não foi possível salvar a memória.'
+
+
 def _command(app, command):
     kind = command['type']
     if kind == 'presence':
@@ -863,6 +938,11 @@ def _command(app, command):
         server = getattr(app, '_central_server', None)
         if server is not None:
             server.publish(snapshot(app))
+    elif kind in ('memory_open', 'memory_create', 'memory_update', 'memory_forget'):
+        _memory_command(app, command)
+        server = getattr(app, '_central_server', None)
+        if server is not None:
+            server.publish(snapshot(app))
     elif kind == 'node_proposal_approve':
         # Handle node proposal approval from modal
         proposal_id = command.get('proposal_id')
@@ -891,48 +971,6 @@ def _command(app, command):
                         app.learning.acknowledge(proposal_id)
                 except Exception:
                     pass
-    elif kind == 'create_memory':
-        # Create a new memory node from Central (or programmatic API)
-        memory_type = command.get('memory_type')
-        title = command.get('title')
-        content = command.get('content')
-        source = command.get('source', 'central_api')
-        if not isinstance(memory_type, str) or not isinstance(title, str) or not isinstance(content, str):
-            app.status.set('Parâmetros inválidos para criar memória.')
-        else:
-            try:
-                if hasattr(app, 'memory') and app.memory is not None:
-                    result = app.memory.upsert(memory_type, title, content, source=source)
-                    if result.get('ok'):
-                        app.workspace.refresh_nodes()
-                        app.status.set(f"Memória criada: {result.get('summary', title)}")
-                    else:
-                        app.status.set(f"Erro ao criar memória: {result.get('erro', 'desconhecido')}")
-                else:
-                    app.status.set('Sistema de memória não disponível.')
-            except Exception as exc:
-                app.status.set(f'Erro ao criar memória: {exc}')
-    elif kind == 'create_group':
-        # Create a custom group/subgroup in the Central view
-        group_name = command.get('name')
-        group_key = command.get('key')  # Optional custom key
-        parent_key = command.get('parent_key')  # Optional parent group for subgroup
-        if not isinstance(group_name, str) or not group_name.strip():
-            app.status.set('Nome do grupo inválido.')
-        else:
-            try:
-                if hasattr(app, 'workspace') and app.workspace is not None:
-                    # Use the workspace's grouping mechanism
-                    # For now, we create a virtual group by adding a node that acts as a group
-                    # The graph_page function groups by 'kind' or 'source', so we can create a custom grouping
-                    # by setting a custom source value on nodes
-                    # This is a more involved feature - for now we acknowledge the request
-                    result = {'ok': True, 'message': f'Grupo "{group_name}" solicitado. Use "source" personalizado nos nós para agrupamento.'}
-                    app.status.set(result['message'])
-                else:
-                    app.status.set('Workspace não disponível.')
-            except Exception as exc:
-                app.status.set(f'Erro ao criar grupo: {exc}')
     elif kind == 'settings_view':
         settings_host.view(app, command['open'], command.get('section', settings_host._state(app)['section']))
         server = getattr(app, '_central_server', None)

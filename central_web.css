@@ -414,21 +414,21 @@ to{opacity:1;transform:translateY(0)}
 :root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 
 /* Node approval modal - centered, modal, blocks until choice */
-.node-approval-modal{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:24px}
-.node-approval-modal .modal-backdrop{position:absolute;inset:0;background:#000a;backdrop-filter:blur(4px);animation:fade-in .15s ease-out}
-.node-approval-modal .modal-content{position:relative;z-index:1;width:100%;max-width:420px;background:#0c1523fa;border:1px solid #37546b;border-radius:14px;box-shadow:0 24px 60px #000c;animation:modal-in .2s ease-out;overflow:hidden}
+:is(.node-approval-modal,.memory-dialog){position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:24px}
+:is(.node-approval-modal,.memory-dialog) .modal-backdrop{position:absolute;inset:0;background:#000a;backdrop-filter:blur(4px);animation:fade-in .15s ease-out}
+:is(.node-approval-modal,.memory-dialog) .modal-content{position:relative;z-index:1;width:100%;max-width:420px;background:#0c1523fa;border:1px solid #37546b;border-radius:14px;box-shadow:0 24px 60px #000c;animation:modal-in .2s ease-out;overflow:hidden}
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
 @keyframes modal-in{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}
-.node-approval-modal .modal-header{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 10px;border-bottom:1px solid #2d455a}
-.node-approval-modal .modal-header h2{font-size:16px;font-weight:500;color:color-mix(in srgb,var(--accent) 39%,#fff);margin:0}
+:is(.node-approval-modal,.memory-dialog) .modal-header{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 10px;border-bottom:1px solid #2d455a}
+:is(.node-approval-modal,.memory-dialog) .modal-header h2{font-size:16px;font-weight:500;color:color-mix(in srgb,var(--accent) 39%,#fff);margin:0}
 .node-approval-modal .modal-badge{font-size:9px;letter-spacing:1.2px;padding:4px 10px;border-radius:999px;background:#2b4a5f;color:#9acfd8}
-.node-approval-modal .modal-body{padding:18px 20px}
+:is(.node-approval-modal,.memory-dialog) .modal-body{padding:18px 20px}
 .node-approval-modal .modal-body p{font-size:12px;line-height:1.7;color:#a6c6d9;margin:0 0 14px}
 .node-approval-modal .node-preview{background:#0a121d;border:1px solid #2d455a;border-radius:8px;padding:14px 16px}
 .node-approval-modal .preview-type{font-size:7px;letter-spacing:1.5px;color:#6d8b9f;text-transform:uppercase;margin-bottom:6px}
 .node-approval-modal .preview-title{font-size:14px;font-weight:500;color:#e0eef8;margin-bottom:6px;overflow-wrap:anywhere}
 .node-approval-modal .preview-content{font-size:11px;line-height:1.6;color:#8aa9c4;white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow-y:auto}
-.node-approval-modal .modal-footer{display:flex;gap:8px;justify-content:flex-end;padding:14px 20px 18px;border-top:1px solid #2d455a}
+:is(.node-approval-modal,.memory-dialog) .modal-footer{display:flex;gap:8px;justify-content:flex-end;padding:14px 20px 18px;border-top:1px solid #2d455a}
 .node-approval-modal .btn{font-size:11px;font-weight:500;padding:9px 18px;border-radius:6px;min-width:84px;transition:background .12s,color .12s,box-shadow .12s}
 .node-approval-modal .btn-reject{background:#2d1b1b;color:#e89a9a;border:1px solid #5a3333}
 .node-approval-modal .btn-reject:hover{background:#4a2a2a;box-shadow:0 0 12px #c86a6a33}
@@ -816,8 +816,37 @@ to{opacity:1;transform:translateY(0)}
 .group-form input,.group-form textarea,.group-form select{width:100%;border:1px solid #334d61;border-radius:4px;background:#0d1d2b;color:#d3e8f0;padding:8px;font-size:11px;font-family:inherit}
 .group-form textarea{resize:vertical;min-height:70px;line-height:1.5}
 .group-actions{display:flex;flex-wrap:wrap;gap:8px}
-.group-actions button,.group-form .group-save{background:#24465b;color:color-mix(in srgb,var(--accent) 34%,#fff);border:1px solid #4e91a7;border-radius:4px;min-height:30px;padding:0 12px;font-size:10px}
+.group-actions button,:is(.group-form,.memory-dialog) .group-save{background:#24465b;color:color-mix(in srgb,var(--accent) 34%,#fff);border:1px solid #4e91a7;border-radius:4px;min-height:30px;padding:0 12px;font-size:10px}
 .group-actions .group-danger{background:#3a2a2a;border-color:#a1695d;color:#e7b6a8}
 .group-panel button:disabled,.group-form select:disabled{opacity:.5}
 .group-panel .relation-node{display:block;margin:8px 0}
+/* Memória (E4c): "Nova memória" na lista, Editar e Apagar no detalhe e o diálogo. Reaproveita o modal, o .group-form e os botões de grupo. */
+.records-tools{display:grid;gap:4px;margin:-4px 0 12px}
+.memory-new{justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border:1px solid #4e91a7;border-radius:4px;background:#24465b;color:color-mix(in srgb,var(--accent) 34%,#fff);font-size:10px}
+.memory-new>span{font-size:14px;line-height:1}
+:is(.records-tools,.detail-panel) .relation-notice:empty{display:none}
+.memory-actions{margin-top:12px}
+.memory-dialog .modal-content{max-width:520px;max-height:calc(100dvh - 48px);display:flex;flex-direction:column}
+.memory-dialog .modal-body{margin:0;gap:12px;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#38546c transparent}
+.memory-field{display:grid;gap:5px;min-width:0}
+.memory-fields textarea{min-height:120px}
+.memory-fields [aria-invalid=true]{border-color:#a1695d}
+.memory-fields :is(input,textarea):read-only,.memory-fields select:disabled{opacity:.7}
+.memory-extra{display:grid;gap:10px;min-width:0;margin:0;padding:8px 12px 12px;border:1px solid #2d455a;border-radius:6px}
+.memory-extra legend{padding:0 4px;font-size:8px;letter-spacing:1.5px;font-weight:500;color:#8698b1;text-transform:uppercase}
+.memory-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:10px}
+.memory-count{justify-self:end;font-size:9px;color:#6f879f;font-variant-numeric:tabular-nums}
+.memory-count[data-over]{color:#e7b6a8}
+.memory-error{font-size:10px;line-height:1.5;color:#e7b6a8}
+.memory-error:empty{display:none}
+.memory-hint{margin:0;font-size:10px;color:#7794aa}
+.memory-readonly{margin:0;padding:9px 11px;border:1px solid #5a5a33;border-radius:6px;background:#2a2a1b;font-size:11px;line-height:1.6;color:#d4c48a}
+.memory-dialog .modal-footer{align-items:center;flex-wrap:wrap}
+.memory-form-notice{flex:1 1 180px;margin:0}
+.memory-cancel{min-height:30px;padding:0 12px;border:1px solid #334d61;border-radius:4px;font-size:10px;color:#a6bdce}
+.memory-cancel:hover{background:#30455c66}
+:root[data-layout=compact] .memory-dialog{display:none}
+/* Até 800px a lista tem altura máxima; sem rolagem própria, o fim dela (e "Nova memória") ficava sob a barra de status. */
+@media(max-width:800px){.records-tools{grid-column:1/-1}.library{overflow-y:auto}}
+@media(max-width:480px){.memory-dialog{padding:12px}.memory-pair{grid-template-columns:minmax(0,1fr)}.memory-dialog :is(.modal-header,.modal-body,.modal-footer){padding-inline:16px}}
 .subgroup-label{font-size:10px;letter-spacing:.08em;opacity:.9}

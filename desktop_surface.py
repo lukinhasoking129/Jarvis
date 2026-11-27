@@ -55,7 +55,7 @@ def show_recovery(app):
         return existing
     window = tk.Toplevel(app.root)
     app._surface_recovery = window
-    window.title(f'{appearance.assistant_name(app)} · abrir interface')
+    window.title(f'{appearance.assistant_name(app)} · recuperação')
     window.configure(bg=BG)
     window.geometry('480x370')
     window.minsize(380, 350)

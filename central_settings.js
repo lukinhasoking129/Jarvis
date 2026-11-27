@@ -1069,7 +1069,7 @@ export function createSettings(deps) {
     return h('section', { class: 'st-group' }, h('h4', { class: 'st-group-title', text: 'Janela antiga' }),
       h('div', { class: 'st-action-row' },
         h('div', { class: 'st-row-text' }, h('p', { class: 'st-label', text: 'Opções que ainda não chegaram aqui' }),
-          h('p', { class: 'st-hint', text: 'Atalhos, pasta de dados e ações do sistema continuam na janela antiga.' })),
+          h('p', { class: 'st-hint', text: 'A pasta de dados e as ações do sistema continuam na janela antiga.' })),
         old), status);
   }
   // Resultado que só leva até o item (bloco, campo, lista, leitura, botão, ou lista vinda do host).

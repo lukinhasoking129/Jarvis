@@ -587,6 +587,11 @@ class MemoryStore:
         if "learning_proposals" in tables:
             for proposal in proposals:
                 db.execute("DELETE FROM learning_proposals WHERE id=?", (proposal,))
+        # Relations have no foreign key/cascade; without this they stay as orphans. Table may not exist yet.
+        if "memory_relations" in tables:
+            for identifier in identifiers:
+                db.execute("DELETE FROM memory_relations WHERE source_id=? OR target_id=?",
+                           (identifier, identifier))
         return len(proposals)
 
     def forget_by_id(self, identifier, *, kind=None):

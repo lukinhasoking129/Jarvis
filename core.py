@@ -502,7 +502,7 @@ def normalize_api_key(api_key):
     if len(api_key) > 1 and api_key[0] == api_key[-1] and api_key[0] in "\"'":
         api_key = api_key[1:-1].strip()
     if not api_key or not api_key.isascii() or any(c.isspace() for c in api_key):
-        raise UserError("Cole uma chave válida no campo Chave da API; ela fica apenas nesta sessão.")
+        raise UserError("Cole uma chave válida no campo Chave da API.")
     return api_key
 
 

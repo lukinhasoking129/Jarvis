@@ -78,9 +78,9 @@ TEXTO_LOCAL_WAKE = ("Ligar a ativação pela voz? O microfone fica ouvindo o tem
 
 class CoherenceTests(unittest.TestCase):
     def test_counts(self):
-        self.assertEqual(len(s.OPTIONS), 28)
+        self.assertEqual(len(s.OPTIONS), 30)
         self.assertEqual(len(s.GROUPS), 6)
-        self.assertEqual(len(s.ACTIONS), 18)
+        self.assertEqual(len(s.ACTIONS), 19)
 
     def test_every_option_has_valid_enums_and_label(self):
         for o in s.OPTIONS:
@@ -102,6 +102,13 @@ class CoherenceTests(unittest.TestCase):
         com_handler = {o.key for o in s.OPTIONS if o.handler}
         self.assertEqual(com_handler, HANDLERS_NAO_VAZIOS)
         self.assertEqual(len(com_handler), 18)
+
+    def test_shortcut_options(self):
+        for chave in ("desktop_shortcut", "start_menu_shortcut"):
+            with self.subTest(key=chave):
+                o = s.option(chave)
+                self.assertEqual((o.section, o.kind, o.store, o.applies, o.handler),
+                                 ("sistema", "bool", "atalhos", "agora", ""))
 
     def test_panel_and_compact_on_top_options(self):
         for chave in ("panel_on_top", "compact_on_top"):
@@ -166,7 +173,7 @@ class CoherenceTests(unittest.TestCase):
             "devices_refresh", "mic_test", "voice_test", "pick_knowledge_root", "reindex",
             "remove_knowledge_root", "continuity_restore", "continuity_delete",
             "pick_file_root", "open_data_folder", "personality_reset", "weather_city_search",
-            "weather_city_choose", "test_search"})
+            "weather_city_choose", "test_search", "saved_key_delete"})
         com_id = {k for k, (_, leva_id) in s.ACTIONS.items() if leva_id}
         self.assertEqual(com_id, {"google_connect", "remove_knowledge_root", "continuity_restore",
                                   "continuity_delete", "weather_city_search",

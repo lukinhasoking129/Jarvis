@@ -13,8 +13,10 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-APPEARANCE_FILE = Path(__file__).resolve().parent / 'data' / 'appearance.json'
-LOGO_FILE = Path(__file__).resolve().parent / 'data' / 'logo.png'
+# Mesma pasta de dados do app (assistente._resolve_data_dir): com JARVIS_DATA_DIR, testes não tocam os dados reais.
+_DATA_DIR = Path(os.environ.get('JARVIS_DATA_DIR') or Path(__file__).resolve().parent / 'data')
+APPEARANCE_FILE = _DATA_DIR / 'appearance.json'
+LOGO_FILE = _DATA_DIR / 'logo.png'
 LOGO_MAX_INPUT = 512 * 1024      # PNG recebido do front (já reduzido por ele)
 LOGO_MAX_STORED = 1024 * 1024    # arquivo lido do disco
 LOGO_MAX_DIMENSION = 4096        # checado antes de decodificar os pixels

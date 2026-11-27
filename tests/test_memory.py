@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from memory import MemoryError, MemoryStore
+from memory_relations import MemoryRelations
 
 
 class MemoryStoreTests(unittest.TestCase):
@@ -208,6 +209,41 @@ class MemoryStoreTests(unittest.TestCase):
                           schedule_time=now.strftime("%H:%M"))
         self.assertEqual(len(self.store.triggered_routines(now)), 1)
         self.assertEqual(self.store.triggered_routines(now), [])
+
+
+class ForgetRemovesRelationsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "memory.db"
+        self.store = MemoryStore(self.path)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _relation_count(self):
+        with closing(sqlite3.connect(str(self.path))) as db:
+            return db.execute("SELECT COUNT(*) FROM memory_relations").fetchone()[0]
+
+    def test_forget_by_id_removes_its_relations_and_keeps_the_others(self):
+        relations = MemoryRelations(self.store)
+        a = self.store.upsert("preferencia", "Alfa", "Conteúdo A", source="teste")["id"]
+        b = self.store.upsert("projeto", "Beta", "Conteúdo B", source="teste")["id"]
+        c = self.store.upsert("ideia", "Gama", "Conteúdo C", source="teste")["id"]
+        relations.link(a, b, "ligado")
+        relations.link(b, c, "ligado")
+        self.assertEqual(self._relation_count(), 2)
+        self.assertTrue(self.store.forget_by_id(b))
+        self.assertEqual(self._relation_count(), 0)
+        self.assertIsNotNone(self.store.get(a))
+        self.assertIsNotNone(self.store.get(c))
+
+    def test_forget_by_id_works_when_relations_table_is_missing(self):
+        a = self.store.upsert("preferencia", "Alfa", "Conteúdo A", source="teste")["id"]
+        with closing(sqlite3.connect(str(self.path))) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='memory_relations'").fetchone()[0], 0)
+        self.assertTrue(self.store.forget_by_id(a))
+        self.assertIsNone(self.store.get(a))
 
 
 if __name__ == "__main__":

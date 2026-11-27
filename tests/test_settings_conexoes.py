@@ -13,12 +13,39 @@ import unittest
 from unittest import mock
 
 import assistente
+import connection_key
 import settings_conexoes
 import settings_host
 from providers import Connection
 
-FAKE_KEY = "AIzaFAKEKEYTESTE0123456789abcdefghij"
+FAKE_KEY = "chave-falsa-123"
+OTHER_KEY = "chave-falsa-456"
 FAKE_PATH = r"C:\contas\FAKE-caminho-credencial-teste.json"
+AVISO_PERGUNTA = ("Apagar a chave salva neste computador? "
+                  "Depois disso, a conexão só funciona se você digitar a chave de novo.")
+
+
+class FakeDPAPI:
+    """Protetor falso reversível. O DPAPI real nunca roda nos testes."""
+
+    def protect(self, data):
+        return b"FAKE:" + data[::-1]
+
+    def unprotect(self, data):
+        if not data.startswith(b"FAKE:"):
+            raise ValueError("bloco sem o prefixo falso")
+        return data[5:][::-1]
+
+
+_dpapi = mock.patch("personal_connectors.WindowsDPAPI", FakeDPAPI)
+
+
+def setUpModule():
+    _dpapi.start()
+
+
+def tearDownModule():
+    _dpapi.stop()
 
 
 class FakeService:
@@ -83,7 +110,69 @@ class ConnectionGroupTests(unittest.TestCase):
         app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"))
         read = settings_conexoes.GROUPS["connection"][0](app)
         self.assertFalse(read["api_key_set"])
-        self.assertEqual(read["api_key_origin"], "ausente")
+        self.assertEqual(read["api_key_origin"], "nenhuma")
+
+    def test_origem_protegida_quando_bate_com_a_salva(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)), \
+                mock.patch.dict(os.environ, {}):
+            os.environ.pop("GEMINI_API_KEY", None)
+            connection_key.save(tmp, "gemini", FAKE_KEY)
+            snap = settings_conexoes.snapshot(app)
+        self.assertEqual(snap["api_key_origin"], "protegida")
+        self.assertEqual(snap["api_key_label"], "Salva protegida neste computador")
+
+    def test_apply_com_chave_grava_protegida_e_nunca_vaza(self):
+        app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"), FakeService())
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)), \
+                mock.patch.dict(os.environ, {}):
+            os.environ.pop("GEMINI_API_KEY", None)
+            settings_host.view(app, True, "conexoes")
+            result = settings_host.apply_group(app, "connection", {
+                "mode": "gemini", "api_key": FAKE_KEY}, False)
+            self.assertTrue(result["ok"], result)
+            bruto = (pathlib.Path(tmp) / connection_key.FILE_NAME).read_bytes()
+            self.assertNotIn(FAKE_KEY.encode("utf-8"), bruto)
+            self.assertEqual(connection_key.load(tmp, "gemini"), FAKE_KEY)
+            snap = settings_host.snapshot(app)
+            origem = settings_conexoes.snapshot(app)["api_key_origin"]
+        self.assertEqual(app.connection.api_key, FAKE_KEY)
+        self.assertNotIn(FAKE_KEY, json.dumps(snap, ensure_ascii=False))
+        self.assertNotIn(FAKE_KEY, json.dumps(result, ensure_ascii=False))
+        self.assertEqual(origem, "protegida")
+
+    def test_apply_campo_vazio_mantem_chave_da_sessao_sem_gravar(self):
+        app = FakeApp(Connection(mode="gemini", api_key=OTHER_KEY))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            result = settings_host.apply_group(app, "connection", {"mode": "gemini", "api_key": ""}, False)
+            self.assertTrue(result["ok"], result)
+            self.assertFalse((pathlib.Path(tmp) / connection_key.FILE_NAME).exists())
+        self.assertEqual(app.connection.api_key, OTHER_KEY)
+
+    def test_troca_para_gemini_sem_campo_carrega_a_salva(self):
+        app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"), FakeService())
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)), \
+                mock.patch.dict(os.environ, {}):
+            os.environ.pop("GEMINI_API_KEY", None)
+            connection_key.save(tmp, "gemini", FAKE_KEY)
+            result = settings_host.apply_group(app, "connection", {"mode": "gemini"}, False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(app.connection.mode, "gemini")
+        self.assertEqual(app.connection.api_key, FAKE_KEY)
+
+    def test_troca_sem_campo_prefere_a_variavel_de_ambiente(self):
+        app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"), FakeService())
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)), \
+                mock.patch.dict(os.environ, {"GEMINI_API_KEY": OTHER_KEY}):
+            connection_key.save(tmp, "gemini", FAKE_KEY)
+            result = settings_host.apply_group(app, "connection", {"mode": "gemini"}, False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(app.connection.api_key, OTHER_KEY)
 
     def test_snapshot_nunca_traz_chave_nem_caminho(self):
         app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY, credentials_path=FAKE_PATH),
@@ -281,6 +370,50 @@ class GoogleActionTests(unittest.TestCase):
         app = FakeApp(service=None)
         snap = settings_conexoes.snapshot(app)
         self.assertFalse(snap["google"]["available"])
+
+
+class SavedKeyDeleteTests(unittest.TestCase):
+    def test_sem_confirmacao_pede_e_nao_apaga(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            connection_key.save(tmp, "gemini", FAKE_KEY)
+            result = settings_host.run_action(app, "saved_key_delete", None, False)
+            self.assertTrue(result["needs_confirmation"], result)
+            self.assertEqual(result["message"], AVISO_PERGUNTA)
+            self.assertTrue((pathlib.Path(tmp) / connection_key.FILE_NAME).exists())
+        self.assertEqual(app.connection.api_key, FAKE_KEY)
+
+    def test_com_confirmacao_apaga_e_limpa_sessao_quando_era_a_salva(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)), \
+                mock.patch.dict(os.environ, {}):
+            os.environ.pop("GEMINI_API_KEY", None)
+            connection_key.save(tmp, "gemini", FAKE_KEY)
+            result = settings_host.run_action(app, "saved_key_delete", None, True)
+            self.assertTrue(result["ok"], result)
+            self.assertFalse((pathlib.Path(tmp) / connection_key.FILE_NAME).exists())
+        self.assertEqual(app.connection.api_key, "")
+        self.assertNotIn(FAKE_KEY, json.dumps(result, ensure_ascii=False))
+
+    def test_chave_digitada_diferente_da_salva_fica_na_sessao(self):
+        app = FakeApp(Connection(mode="gemini", api_key=OTHER_KEY))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            connection_key.save(tmp, "gemini", FAKE_KEY)
+            result = settings_host.run_action(app, "saved_key_delete", None, True)
+            self.assertTrue(result["ok"], result)
+            self.assertFalse((pathlib.Path(tmp) / connection_key.FILE_NAME).exists())
+        self.assertEqual(app.connection.api_key, OTHER_KEY)
+
+    def test_sem_chave_salva_avisa(self):
+        app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            result = settings_host.run_action(app, "saved_key_delete", None, True)
+        self.assertEqual(result["message"], "Não há chave salva para este provedor.")
+        self.assertEqual(app.connection.api_key, FAKE_KEY)
 
 
 if __name__ == "__main__":

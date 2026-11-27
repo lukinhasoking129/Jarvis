@@ -265,8 +265,8 @@ class SectionFilesTests(unittest.TestCase):
         expected = {
             "permissoes": {"screen_enabled", "vision_scope", "private_windows", "actions_enabled",
                            "confirmations_enabled", "semantic_enabled", "web_research_enabled"},
-            "sistema": {"startup_enabled", "resident_enabled", "notifications_enabled",
-                        "panel_on_top", "compact_on_top", "always_on_top"},
+            "sistema": {"startup_enabled", "desktop_shortcut", "start_menu_shortcut", "resident_enabled",
+                        "notifications_enabled", "panel_on_top", "compact_on_top", "always_on_top"},
             "ativacao": {"local_wake_enabled", "wake_word_enabled"},
             "memoria": {"memory_enabled", "autonomous_mode", "continuity_enabled"},
         }

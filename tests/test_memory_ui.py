@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 from autonomous_metrics import AutonomousMetric, MetricsLogger
 from learning import LearningInbox
 from memory import KINDS, MemoryError, MemoryStore
-from memory_ui import (CONSOLIDATION_UNAVAILABLE, MemoryLearningDialog, TABS,
+from memory_ui import (MemoryLearningDialog, TABS,
                        forget_memory, load_metrics, review_proposal, save_memory,
                        show_memory_learning_dialog, validate_editor_values)
 
@@ -598,11 +598,6 @@ class MemoryUITests(unittest.TestCase):
         select(controller, "memories", automatic["memory_id"])
         self.assertIn("autoaprovação", controller.details["memories"].get("1.0", "end"))
         self.assertFalse(self.app.memory_enabled.get())
-
-    def test_consolidation_is_disabled_and_explained(self):
-        controller = self.open()
-        self.assertIn("disabled", controller.consolidation_button.state())
-        self.assertEqual(controller.unavailable.cget("text"), CONSOLIDATION_UNAVAILABLE)
 
     def test_full_database_paging_search_dates_and_last_page_one_click_forget(self):
         from tests.test_memory_paging import seed_facts

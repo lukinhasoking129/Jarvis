@@ -1,6 +1,6 @@
 // Seção "Conexões e contas" da tela de Configurações (central_settings.js).
-// Sem campo de chave de API aqui: a chave pela web só entra no Lote E (protegida pelo Windows).
-// A chave aparece só como texto de origem (info). O caminho do JSON nunca vai para a tela.
+// A chave de API é digitada aqui e salva protegida pelo Windows. Depois de salva, a tela mostra só a origem (info).
+// O caminho do JSON nunca vai para a tela.
 export default {
   id: 'conexoes',
   title: 'Conexões e contas',
@@ -8,13 +8,14 @@ export default {
   blocks: [
     { group: 'connection', title: 'Provedor e conta', collapsed: true, keywords: ['provedor', 'vertex', 'gemini', 'projeto', 'conexão', 'autenticação'], applyLabel: 'Salvar conexão',
       fields: [
-        { name: 'mode', kind: 'choice', label: 'Provedor', hint: 'Vertex usa o projeto do Google Cloud. Gemini usa a chave de API (ainda não dá para digitar pela web).',
+        { name: 'mode', kind: 'choice', label: 'Provedor', hint: 'Vertex usa o projeto do Google Cloud. Gemini e Vertex Express usam a chave de API.',
           choices: [
             { value: 'vertex', label: 'Vertex AI (projeto Google Cloud)' },
             { value: 'vertex_express', label: 'Vertex AI Express (chave de API)' },
             { value: 'gemini', label: 'Gemini API (Google AI Studio)' },
           ] },
         { name: 'project', kind: 'text', label: 'ID do projeto Google Cloud', maxLength: 30, hint: 'Só no Vertex. Use o ID, não o nome de exibição.' },
+        { name: 'api_key', kind: 'text', label: 'Chave de API', secret: true, maxLength: 512, hint: 'Só no Gemini e no Vertex Express. Deixe em branco para manter a chave atual. Ela é salva ao clicar em Salvar conexão.' },
         { name: 'auth_mode', kind: 'choice', label: 'Autenticação do Vertex', hint: 'Conta Google (ADC) usa o seu login local. Arquivo JSON usa a conta de serviço escolhida abaixo.',
           choices: [
             { value: 'adc', label: 'Conta Google (ADC)' },
@@ -32,9 +33,11 @@ export default {
         { value: 'agenda_gmail', label: 'Leitura e escrita nos dois' },
       ] } },
     { action: 'google_disconnect', label: 'Desconectar token local', keywords: ['google', 'desconectar', 'apagar', 'token'] },
+    { action: 'saved_key_delete', label: 'Apagar chave salva', keywords: ['chave', 'api', 'apagar', 'salva', 'protegida'] },
   ],
   info: [
     { from: 'api_key_label', label: 'Chave de API', keywords: ['chave', 'api'] },
+    { from: 'api_key_aviso', label: 'Proteção da chave', keywords: ['chave', 'protegida', 'segurança'] },
     { from: 'google.connected', label: 'Conta Google conectada', keywords: ['google', 'conta', 'conectada'] },
     { from: 'google.write', label: 'Escrita autorizada', keywords: ['google', 'escrita', 'agenda', 'gmail'] },
     { from: 'google.busy', label: 'Operação Google em andamento', keywords: ['google', 'andamento'] },

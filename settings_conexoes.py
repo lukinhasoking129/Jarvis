@@ -7,7 +7,9 @@ Não importa tkinter no topo.
 import os
 import queue
 import threading
+from pathlib import Path
 
+import connection_key
 import settings_pickers
 import settings_schema
 
@@ -22,14 +24,24 @@ NOMES_ESCRITA = {"calendar": "Agenda", "gmail": "Gmail"}
 PENDING = "_settings_credentials_path"
 
 
+def _data_dir(app):
+    from assistente import DATA_DIR
+    return Path(getattr(app, "data_dir", DATA_DIR))
+
+
+def _env_name(mode):
+    return "GEMINI_API_KEY" if mode == "gemini" else "VERTEX_API_KEY"
+
+
 def _key_info(app):
-    """(há chave?, origem). Origem: 'ambiente' se bate com a variável, 'sessao' se foi digitada, 'ausente'."""
+    """(há chave?, origem): 'ambiente' (igual à variável), 'protegida' (igual à salva), 'sessao' ou 'nenhuma'."""
     conexao = app.connection
     if not conexao.api_key:
-        return False, "ausente"
-    nome = "GEMINI_API_KEY" if conexao.mode == "gemini" else "VERTEX_API_KEY"
-    if conexao.api_key == os.environ.get(nome, ""):
+        return False, "nenhuma"
+    if conexao.api_key == os.environ.get(_env_name(conexao.mode), ""):
         return True, "ambiente"
+    if conexao.api_key == connection_key.load(_data_dir(app), conexao.mode):
+        return True, "protegida"
     return True, "sessao"
 
 
@@ -49,11 +61,15 @@ def _apply(app, values, confirmed):
     atual = app.connection
     usa_arquivo = vertex and auth == "service_account"
     caminho = (getattr(app, PENDING, "") or atual.credentials_path) if usa_arquivo else ""
-    if "api_key" in values:
-        chave = values["api_key"].strip()
+    digitada = (values.get("api_key") or "").strip()
+    if digitada:
+        chave = digitada
+    elif values["mode"] == atual.mode:
+        # Campo vazio: mantém a chave da sessão, sem gravar nada.
+        chave = atual.api_key
     else:
-        # Sem campo de chave na web: mantém a da sessão se o provedor não mudou (como o Tk).
-        chave = atual.api_key if values["mode"] == atual.mode else ""
+        # Troca de provedor sem chave digitada: variável de ambiente, senão a salva desse modo.
+        chave = os.environ.get(_env_name(values["mode"]), "") or connection_key.load(_data_dir(app), values["mode"])
     connection = Connection(mode=values["mode"],
                             project=values.get("project", "").strip() if vertex else "",
                             auth_mode=auth, credentials_path=caminho,
@@ -62,6 +78,12 @@ def _apply(app, values, confirmed):
         connection.validate()
     except UserError as exc:
         raise ValueError(str(exc)) from None
+    if digitada and not vertex:
+        # Só depois de validar: a chave normalizada é a que vai para o disco.
+        try:
+            connection_key.save(_data_dir(app), connection.mode, connection.api_key)
+        except OSError as exc:
+            raise ValueError(str(exc)) from None
     try:
         save_connection_preferences(connection)
     except OSError:
@@ -187,8 +209,29 @@ def _google_disconnect(app, item_id, confirmed):
     return "Token local removido. Para revogar o acesso, use as permissões da sua Conta Google."
 
 
-ORIGEM_TEXTO = {"ambiente": "Definida na variável de ambiente", "sessao": "Só nesta sessão",
-                "ausente": "Nenhuma"}
+def _saved_key_delete(app, item_id, confirmed):
+    if not confirmed:
+        raise settings_schema.NeedsConfirmation(
+            "Apagar a chave salva neste computador? Depois disso, a conexão só funciona se você digitar a chave de novo.")
+    atual = app.connection
+    data_dir = _data_dir(app)
+    era_salva = connection_key.load(data_dir, atual.mode)
+    try:
+        apagou = connection_key.delete(data_dir, atual.mode)
+    except OSError as exc:
+        raise ValueError(str(exc)) from None
+    if not apagou:
+        return "Não há chave salva para este provedor."
+    if era_salva and atual.api_key == era_salva:
+        atual.api_key = ""
+    app.update_connection_label()
+    return "Chave salva apagada."
+
+
+ORIGEM_TEXTO = {"ambiente": "Definida na variável de ambiente", "protegida": "Salva protegida neste computador",
+                "sessao": "Só nesta sessão", "nenhuma": "Nenhuma"}
+AVISO_CHAVE = ("A chave fica guardada com a proteção do Windows, só para a sua conta. "
+               "Outro programa rodando na sua conta do Windows consegue lê-la.")
 
 
 def snapshot(app):
@@ -197,7 +240,7 @@ def snapshot(app):
         state = _remember(app)
     tem_chave, origem = _key_info(app)
     return {"google": dict(state), "api_key_set": tem_chave, "api_key_origin": origem,
-            "api_key_label": ORIGEM_TEXTO[origem]}
+            "api_key_label": ORIGEM_TEXTO[origem], "api_key_aviso": AVISO_CHAVE}
 
 
 OPTIONS = {}
@@ -206,4 +249,5 @@ ACTIONS = {
     "pick_credentials": (_pick_credentials, False),
     "google_connect": (_google_connect, False),
     "google_disconnect": (_google_disconnect, False),
+    "saved_key_delete": (_saved_key_delete, False),
 }

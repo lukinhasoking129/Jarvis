@@ -67,6 +67,13 @@ def refresh_visible(app, name: str) -> None:
         except Exception:
             # Falha de disco na pasta de inicialização não pode impedir o resto da troca de nome.
             pass
+    set_shortcuts_name = getattr(getattr(app, "shortcuts", None), "set_name", None)
+    if callable(set_shortcuts_name):
+        try:
+            set_shortcuts_name(name)
+        except OSError:
+            # Atalho alheio ou pasta bloqueada não pode impedir o resto da troca de nome.
+            pass
 
 
 def _profile_name(app) -> str:

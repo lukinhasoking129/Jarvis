@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 from pathlib import Path
 import re
@@ -46,6 +47,13 @@ def _is_own_startup_file(path: Path) -> bool:
         return False
     except OSError:
         return False
+
+
+def _python_launcher() -> Path:
+    """pythonw.exe ao lado do Python atual (sem console); sem ele, o próprio python."""
+    python = Path(sys.executable)
+    pythonw = python.with_name("pythonw.exe") if os.name == "nt" else python
+    return pythonw if pythonw.is_file() else python
 
 
 class StartupManager:
@@ -102,9 +110,7 @@ class StartupManager:
     def _write(self, path):
         if path.exists() and not _is_own_startup_file(path):
             raise OSError("Já existe na pasta de inicialização um arquivo com este nome que não foi criado pelo programa.")
-        python = Path(sys.executable)
-        pythonw = python.with_name("pythonw.exe") if os.name == "nt" else python
-        executable = pythonw if pythonw.is_file() else python
+        executable = _python_launcher()
         for value in (str(executable), str(self.app_path)):
             if '"' in value or "\n" in value or "\r" in value:
                 raise OSError("O caminho do programa não é seguro para a inicialização.")
@@ -113,6 +119,142 @@ class StartupManager:
         temporary = path.with_name(path.name + ".tmp")
         temporary.write_bytes(content.encode("utf-8"))
         temporary.replace(path)
+
+
+PLACES = ("desktop", "start_menu")
+_SHELL_FOLDERS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+_SHELL_FOLDER_VALUE = {"desktop": "Desktop", "start_menu": "Programs"}
+
+
+def default_folder(place: str) -> Path:
+    """Pasta da área de trabalho ou de Programas do menu Iniciar, como o Windows informa (cobre OneDrive)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _SHELL_FOLDERS_KEY) as key:
+            raw = winreg.QueryValueEx(key, _SHELL_FOLDER_VALUE[place])[0]
+        value = os.path.expandvars(str(raw))
+        if value:
+            return Path(value)
+    except (ImportError, OSError, KeyError):
+        pass
+    if place == "desktop":
+        return Path.home() / "Desktop"
+    return Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+
+def _write_link_com(path: Path, target: Path, arguments: str, workdir: Path, icon) -> None:
+    try:
+        import win32com.client
+    except ImportError as exc:
+        raise OSError("Não consegui criar atalhos neste computador.") from exc
+    try:
+        link = win32com.client.Dispatch("WScript.Shell").CreateShortcut(str(path))
+        link.TargetPath = str(target)
+        link.Arguments = arguments
+        link.WorkingDirectory = str(workdir)
+        if icon is not None:
+            link.IconLocation = str(icon)
+        link.Save()
+    except Exception as exc:
+        raise OSError("Não consegui criar o atalho. Tente de novo.") from exc
+
+
+def _read_registry(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {place: value for place, value in data.items() if place in PLACES and isinstance(value, str)}
+
+
+def _write_registry(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _same_file(first, second) -> bool:
+    return os.path.normcase(str(first)) == os.path.normcase(str(second))
+
+
+class ShortcutManager:
+    """Atalhos .lnk na área de trabalho e no menu Iniciar, só os que ele mesmo criou.
+
+    O registro (json em registry_path) guarda o caminho de cada atalho criado. Sem registro,
+    nenhum atalho é nosso: nada é apagado e nada alheio é sobrescrito.
+    """
+
+    def __init__(self, app_path: Path, registry_path: Path, *, name: str, folders=None, write_link=None):
+        self.app_path = Path(app_path).resolve()
+        self.registry_path = Path(registry_path)
+        self.name = name
+        self.folders = folders or default_folder
+        self.write_link = write_link or _write_link_com
+
+    def _registry(self) -> dict:
+        return _read_registry(self.registry_path)
+
+    def _target(self, place: str, name: str) -> Path:
+        return self.folders(place) / f"{startup_file_name(name)}.lnk"
+
+    @staticmethod
+    def _ours(path: Path, registry: dict) -> bool:
+        return any(_same_file(value, path) for value in registry.values() if value)
+
+    def enabled(self, place: str) -> bool:
+        path = self._registry().get(place)
+        return bool(path) and Path(path).is_file()
+
+    def path(self, place: str) -> str:
+        return self._registry().get(place, "") if self.enabled(place) else ""
+
+    def set_enabled(self, place: str, value: bool) -> None:
+        if place not in PLACES:
+            raise ValueError("Atalho desconhecido.")
+        registry = self._registry()
+        if not value:
+            self._remove(place, registry)
+            return
+        target = self._target(place, self.name)
+        if target.exists() and not self._ours(target, registry):
+            raise OSError("Já existe um atalho com esse nome que não foi criado pelo programa.")
+        self._create(place, target, registry)
+
+    def set_name(self, name: str) -> None:
+        self.name = name
+        registry = self._registry()
+        for place in PLACES:
+            if not self.enabled(place):
+                continue
+            target = self._target(place, name)
+            if _same_file(registry[place], target):
+                continue
+            # Nome novo ocupado por atalho alheio: mantém o antigo, sem erro.
+            if target.exists() and not self._ours(target, registry):
+                continue
+            self._create(place, target, registry)
+
+    def _create(self, place: str, target: Path, registry: dict) -> None:
+        old = registry.get(place)
+        icon = self.app_path.parent / "icone.ico"
+        self.write_link(target, _python_launcher(), f'"{self.app_path}"', self.app_path.parent,
+                        icon if icon.is_file() else None)
+        # Grava o novo antes de apagar o antigo: se falhar, nada some.
+        registry[place] = str(target)
+        _write_registry(self.registry_path, registry)
+        if old and not _same_file(old, target):
+            Path(old).unlink(missing_ok=True)
+
+    def _remove(self, place: str, registry: dict) -> None:
+        if place not in registry:
+            return
+        old = registry.pop(place)
+        if old:  # só o que está no registro; entrada vazia não aponta para nada
+            Path(old).unlink(missing_ok=True)
+        _write_registry(self.registry_path, registry)
 
 
 class _WindowsMessage(ctypes.Structure):
