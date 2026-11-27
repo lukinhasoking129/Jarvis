@@ -158,9 +158,12 @@ class SettingsTests(unittest.TestCase):
                 "GEMINI_API_KEY": "", "VERTEX_API_KEY": ""}))
             stack.enter_context(patch.object(Path, "home", return_value=data))
             import assistente
+            import central_web_host
             import core
             import local_providers.registry as registry
             stack.enter_context(patch.object(assistente, "DATA_DIR", data))
+            # As métricas do sistema rodam PowerShell ao abrir o App; aqui processo externo é proibido.
+            stack.enter_context(patch.object(central_web_host, "init_system_metrics", lambda *_args, **_kwargs: None))
             stack.enter_context(patch.object(registry, "_CACHE_DIR", data / "cache"))
             stack.enter_context(patch.object(registry, "_CACHE_FILE", data / "cache" / "fingerprints.json"))
             external = []

@@ -217,11 +217,6 @@ class SettingsWindow:
                 self.navigation.grid_configure(row=0, column=0, columnspan=1, sticky="ns", padx=(0, 16), pady=0)
                 self.surface.grid_configure(row=0, column=1, columnspan=1)
             self._update_navigation()
-        # Compacto: os nomes longos (iguais aos da web) quebram em duas linhas em vez de ficarem cortados.
-        wrap = max(60, self.workspace.winfo_width() // len(self.nav_buttons) - 24) if self._compact else 0
-        for button in self.nav_buttons.values():
-            if str(button.cget("wraplength")) != str(wrap):
-                button.configure(wraplength=wrap)
         width = max(180, self.surface.winfo_width() - 52)
         self.title.configure(wraplength=width)
         self.subtitle.configure(wraplength=width)
@@ -236,7 +231,8 @@ class SettingsWindow:
             label, detail, *_rest = SECTIONS[key]
             button.pack_forget()
             if self._compact:
-                button.configure(text=label, font=("Segoe UI", 9), padx=8, pady=10, anchor="center")
+                # Os 5 nomes inteiros não cabem numa linha; o nome inteiro segue no cabeçalho da página.
+                button.configure(text=label.split(" e ")[0], font=("Segoe UI", 9), padx=8, pady=10, anchor="center")
                 button.pack(side="left", fill="x", expand=True, padx=1)
             else:
                 button.configure(text=f"{label}\n{detail}", font=("Segoe UI", 10), padx=14, pady=12, anchor="w")
