@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import threading
 
 _STARTUP_MARKER = "REM criado-pelo-assistente"
@@ -166,7 +169,8 @@ def _read_registry(path: Path) -> dict:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {place: value for place, value in data.items() if place in PLACES and isinstance(value, str)}
+    return {key: value for key, value in data.items()
+            if (key in PLACES or key == "icon") and isinstance(value, str)}
 
 
 def _write_registry(path: Path, data: dict) -> None:
@@ -187,12 +191,14 @@ class ShortcutManager:
     nenhum atalho é nosso: nada é apagado e nada alheio é sobrescrito.
     """
 
-    def __init__(self, app_path: Path, registry_path: Path, *, name: str, folders=None, write_link=None):
+    def __init__(self, app_path: Path, registry_path: Path, *, name: str, folders=None, write_link=None,
+                 icon=None):
         self.app_path = Path(app_path).resolve()
         self.registry_path = Path(registry_path)
         self.name = name
         self.folders = folders or default_folder
         self.write_link = write_link or _write_link_com
+        self.icon = Path(icon) if icon else None
 
     def _registry(self) -> dict:
         return _read_registry(self.registry_path)
@@ -237,13 +243,34 @@ class ShortcutManager:
                 continue
             self._create(place, target, registry)
 
+    def set_icon(self, path) -> None:
+        """Troca o ícone dos atalhos ativos; recria cada um no mesmo caminho. Sem atalho ativo, não faz nada."""
+        self.icon = Path(path)
+        if not any(self.enabled(place) for place in PLACES):
+            return
+        registry = self._registry()
+        if registry.get("icon") and _same_file(registry["icon"], self.icon):
+            return
+        for place in PLACES:
+            if self.enabled(place):
+                self._create(place, Path(registry[place]), registry)
+        for old in self.icon.parent.glob("atalho-*.ico"):
+            if not _same_file(old, self.icon):
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def _create(self, place: str, target: Path, registry: dict) -> None:
         old = registry.get(place)
-        icon = self.app_path.parent / "icone.ico"
-        self.write_link(target, _python_launcher(), f'"{self.app_path}"', self.app_path.parent,
-                        icon if icon.is_file() else None)
+        icon = self.icon if self.icon is not None and self.icon.is_file() else None
+        self.write_link(target, _python_launcher(), f'"{self.app_path}"', self.app_path.parent, icon)
         # Grava o novo antes de apagar o antigo: se falhar, nada some.
         registry[place] = str(target)
+        if icon is None:
+            registry.pop("icon", None)
+        else:
+            registry["icon"] = str(icon)
         _write_registry(self.registry_path, registry)
         if old and not _same_file(old, target):
             Path(old).unlink(missing_ok=True)
@@ -397,6 +424,54 @@ class GlobalHotkey:
         self._set_ptt(False)
 
 
+def orb_image(size: int = 64) -> "PIL.Image.Image":
+    """Esfera da bandeja; a 64 px é idêntica ao desenho original."""
+    from PIL import Image, ImageDraw
+    k = size / 64
+    image = Image.new("RGBA", (size, size), (8, 15, 27, 255))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((8 * k, 8 * k, 56 * k, 56 * k), outline=(80, 229, 211, 255), width=max(1, round(4 * k)))
+    draw.ellipse((18 * k, 18 * k, 46 * k, 46 * k), fill=(26, 86, 102, 255),
+                 outline=(163, 255, 244, 255), width=max(1, round(2 * k)))
+    draw.ellipse((27 * k, 27 * k, 37 * k, 37 * k), fill=(230, 255, 252, 255))
+    return image
+
+
+def build_shortcut_icon(folder: Path, logo_png: bytes | None = None) -> Path:
+    """Grava o .ico dos atalhos (logo da Aparência ou a esfera) e devolve o caminho; o nome muda com o conteúdo."""
+    from PIL import Image
+    master = None
+    if logo_png:
+        try:
+            with Image.open(io.BytesIO(logo_png)) as logo:
+                logo = logo.convert("RGBA")
+                side = max(logo.size)
+                square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+                square.paste(logo, ((side - logo.width) // 2, (side - logo.height) // 2))
+                master = square.resize((256, 256), getattr(Image, "Resampling", Image).LANCZOS)
+        except Exception:
+            master = None  # PNG inválido: usa a esfera
+    if master is None:
+        master = orb_image(256)
+    buffer = io.BytesIO()
+    master.save(buffer, format="ICO", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+    data = buffer.getvalue()
+    folder = Path(folder)
+    target = folder / f"atalho-{hashlib.sha256(data).hexdigest()[:12]}.ico"
+    if target.exists():
+        return target
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".atalho-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return target
+
+
 class TrayController:
     def __init__(self, on_show, on_hide, on_listen, on_exit, name='Jarvis'):
         self.on_show = on_show
@@ -433,14 +508,7 @@ class TrayController:
 
     @staticmethod
     def _image():
-        from PIL import Image, ImageDraw
-        image = Image.new("RGBA", (64, 64), (8, 15, 27, 255))
-        draw = ImageDraw.Draw(image)
-        draw.ellipse((8, 8, 56, 56), outline=(80, 229, 211, 255), width=4)
-        draw.ellipse((18, 18, 46, 46), fill=(26, 86, 102, 255),
-                     outline=(163, 255, 244, 255), width=2)
-        draw.ellipse((27, 27, 37, 37), fill=(230, 255, 252, 255))
-        return image
+        return orb_image(64)
 
     def start(self):
         if os.name != "nt":
