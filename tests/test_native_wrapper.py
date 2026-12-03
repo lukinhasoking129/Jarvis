@@ -235,6 +235,22 @@ class NativeHUDTests(unittest.TestCase):
         self.assertEqual(self.sleep.call_count, 15)
         self.assert_no_token_on_disk()
 
+    def test_test_mode_flags_only_with_env_and_cdp_bound_to_localhost(self):
+        process = Mock()
+        process.poll.return_value = None
+        cases = (({}, []),
+                 ({'JARVIS_A11Y': '1', 'JARVIS_CDP_PORT': '9333'},
+                  ['--force-renderer-accessibility', '--remote-debugging-port=9333',
+                   '--remote-debugging-address=127.0.0.1']),
+                 ({'JARVIS_A11Y': 'yes', 'JARVIS_CDP_PORT': '80'}, []),
+                 ({'JARVIS_CDP_PORT': '9333 --x'}, []))
+        for extra, flags in cases:
+            clean = {k: v for k, v in os.environ.items() if k not in ('JARVIS_A11Y', 'JARVIS_CDP_PORT')}
+            with self.subTest(extra=extra), patch.dict(os.environ, {**clean, **extra}, clear=True), \
+                 patch.object(wrapper.subprocess, 'Popen', return_value=process) as launch:
+                wrapper.launch_native_app(URL)
+                self.assertEqual(launch.call_args.args[0][5:], flags)
+
     def test_legacy_sea_env_never_carries_owner_pid(self):
         wrapper.NATIVEFIER_EXE.write_bytes(b'legacy exe fixture')
         wrapper.NATIVEFIER_JSON.write_text('{"name":"legacy"}', encoding='utf-8')

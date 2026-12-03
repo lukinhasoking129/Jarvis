@@ -144,11 +144,24 @@ def _branded_exe(electron_exe: Path, name: str) -> Path:
 
 
 def _start_electron(exe: Path, env: dict, user_data_dir: Path):
-    """Popen do Electron com o argv de sempre. None se sair em até 3 s ou se o Popen falhar."""
+    """Popen do Electron com o argv de sempre. None se sair em até 3 s ou se o Popen falhar.
+
+    JARVIS_A11Y=1 liga a árvore de acessibilidade do Chromium, para testes de tela
+    (plugin computer-use). Fica desligada no uso normal porque pesa no renderer.
+    JARVIS_CDP_PORT=<1024-65535> abre a porta de depuração do Chromium só em
+    127.0.0.1, para testes de tela por CDP (tools/cdp_tela.mjs). Quem acessa essa
+    porta controla a página inteira: use só em teste, nunca no uso normal.
+    """
+    argv = [str(exe), str(ELECTRON_BUILD_DIR), '--no-sandbox', '--in-process-gpu',
+            f'--user-data-dir={user_data_dir}']
+    if env.get('JARVIS_A11Y') == '1':
+        argv.append('--force-renderer-accessibility')
+    cdp_port = env.get('JARVIS_CDP_PORT', '')
+    if cdp_port.isdigit() and 1024 <= int(cdp_port) <= 65535:
+        argv += [f'--remote-debugging-port={cdp_port}', '--remote-debugging-address=127.0.0.1']
     try:
         process = subprocess.Popen(
-            [str(exe), str(ELECTRON_BUILD_DIR), '--no-sandbox', '--in-process-gpu',
-             f'--user-data-dir={user_data_dir}'],
+            argv,
             cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     except OSError:

@@ -264,6 +264,8 @@ if (!hasSetShape) {
   console.warn('[HUD] setShape not available (Electron < 25), window shapes disabled');
 }
 dlog('[HUD] hasSetShape', { hasSetShape });
+// JARVIS_A11Y=1: árvore de acessibilidade ligada para testes de tela (plugin computer-use).
+if (process.env.JARVIS_A11Y === '1') app.whenReady().then(() => app.setAccessibilitySupportEnabled(true));
 if (target) app.whenReady().then(() => {
   dlog('[HUD] app.whenReady fired, entering handler');
   console.log('[HUD] app.whenReady fired');
