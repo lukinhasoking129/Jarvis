@@ -1561,6 +1561,14 @@ function renderSessionMode() {
   if(shown && select.value!==shown)select.value=shown;
   select.disabled=!connected || !serverMode || active;
   $('sessionModeNote').hidden=!(connected && active);
+  // Selo da barra: mostra o modo confirmado pelo programa (serverMode), não o pedido em andamento.
+  const tag=$('localTop');
+  tag.hidden=!serverMode;
+  if(serverMode){
+    const texto=select.querySelector(`option[value="${serverMode}"]`).textContent.trim().toLocaleUpperCase('pt-BR');
+    if(tag.textContent!==texto)tag.textContent=texto;
+    tag.setAttribute('aria-label',`Conversa: ${texto}. Abrir Conversa e modelo`);
+  }
 }
 $('sessionMode').addEventListener('change',async()=>{
   const mode=$('sessionMode').value;
