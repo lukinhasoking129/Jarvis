@@ -21,13 +21,13 @@
       <aside class="library" aria-label="Registros reais">
         <div class="section-heading"><span class="eyebrow">BASE DE CONTEXTO</span><button class="icon-button" id="refreshButton" title="Atualizar registros" aria-label="Atualizar registros"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.4 6M20 4v7h-7"/></svg></button></div>
         <!-- Painel SISTEMA (recolhível, localStorage) -->
-        <section id="systemPanel" class="system-panel" aria-label="Informações do sistema">
-          <header class="system-panel-header" id="systemPanelHeader" role="button" tabindex="0" aria-expanded="true" aria-controls="systemPanelContent" title="Clique para recolher/expandir">
+        <section id="systemPanel" class="system-panel collapsed" aria-label="Informações do sistema">
+          <header class="system-panel-header" id="systemPanelHeader" role="button" tabindex="0" aria-expanded="false" aria-controls="systemPanelContent" title="Clique para recolher/expandir">
             <span class="system-panel-title">SISTEMA</span>
+            <span id="systemPanelSummary" class="system-panel-summary"></span>
             <svg class="system-panel-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
           </header>
           <div id="systemPanelContent" class="system-panel-content">
-            <div class="system-clock" id="systemClock">--:--:--</div>
             <div class="system-date" id="systemDate">--</div>
             <div class="system-divider"></div>
             <div class="system-weather">
@@ -76,12 +76,10 @@
           </div>
         </section>
         <label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="search" placeholder="Buscar registros" autocomplete="off" aria-label="Buscar registros"><kbd>/</kbd></label>
-        <label class="filter-label" for="groupFilter">AGRUPAMENTO</label>
-        <select id="groupFilter"><option value="">Todos os grupos</option></select>
         <div class="records-heading"><span>REGISTROS</span><span id="recordCount">0</span></div>
         <div class="records-tools"><button id="memoryNew" class="memory-new" type="button" aria-haspopup="dialog" aria-controls="memoryDialog"><span aria-hidden="true">+</span> Nova memória</button><p id="recordsNotice" class="relation-notice" role="status" aria-live="polite"></p></div>
-        <div id="nodeTree" class="node-tree"><div class="list-empty">Nenhum registro carregado.</div></div>
-        <div class="library-bottom"><span class="tiny-square"></span><div>Contexto, não suposição.<small>Somente dados reais do sistema.</small></div></div>
+        <p id="recordsLimit" class="records-limit" role="status" hidden></p>
+        <div id="nodeTree" class="node-tree" role="tree" aria-label="Registros"><div class="list-empty">Nenhum registro carregado.</div></div>
       </aside>
       <section class="observatory" aria-label="Visualização espacial interativa">
         <div class="stage-top"><div><span class="eyebrow">OBSERVATÓRIO</span><h1>Inteligência em perspectiva<span>.</span></h1></div><span class="view-tag"><span></span> ESPAÇO 3D</span></div>
