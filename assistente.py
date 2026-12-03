@@ -1,6 +1,7 @@
 """Jarvis 0.15.2 — assistente residente, semântico e personalizado."""
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import io
 import json
@@ -104,6 +105,17 @@ def save_connection_preferences(connection):
     temporary = target.with_suffix(".tmp")
     temporary.write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(target)
+
+
+OPENING_SETUP = "Pronto. Para escolher seu acesso à IA, abra Configurações › Conexões."
+
+
+def opening_status(connection):
+    try:
+        copy.copy(connection).validate()
+    except UserError:
+        return OPENING_SETUP
+    return "Pronto."
 
 
 class App:
@@ -293,7 +305,7 @@ class App:
             or connection_key.load(DATA_DIR, mode))
         self.connection_label = tk.StringVar()
         self.speak_enabled = tk.BooleanVar(value=self.saved_speak_enabled)
-        self.status = tk.StringVar(value="Pronto. Use Configurar conexão para selecionar seu acesso à IA.")
+        self.status = tk.StringVar(value=opening_status(self.connection))
         self.speech_status = tk.StringVar(value="Voz econômica: Antônio · voz natural ao vivo: Gacrux")
         self.mic_level = tk.DoubleVar(value=0)
         self.silence_seconds = tk.DoubleVar(value=getattr(self, "saved_silence_seconds", 1.4))

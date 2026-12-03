@@ -91,6 +91,10 @@ def _apply(app, values, confirmed):
     app.connection = connection
     setattr(app, PENDING, "")
     app.update_connection_label()
+    from assistente import OPENING_SETUP
+    status = getattr(app, "status", None)
+    if status is not None and status.get() == OPENING_SETUP:
+        status.set("Pronto.")
     return "Conexão salva. Envie uma mensagem para testar a autenticação e o modelo."
 
 

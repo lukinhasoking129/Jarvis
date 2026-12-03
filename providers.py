@@ -41,12 +41,12 @@ class Connection:
             if self.auth_mode not in ("adc", "service_account"):
                 raise UserError("Selecione o método de autenticação do Vertex.")
             if self.auth_mode == "service_account" and not Path(self.credentials_path).is_file():
-                raise UserError("Selecione o arquivo JSON da conta de serviço em Configurar conexão.")
+                raise UserError("Selecione o arquivo JSON da conta de serviço em Configurações › Conexões.")
         else:
             try:
                 self.api_key = normalize_api_key(self.api_key)
             except UserError:
-                raise UserError(f"Informe a chave de API de {self.label} em Configurar conexão. "
+                raise UserError(f"Informe a chave de API de {self.label} em Configurações › Conexões. "
                                 "Não use e-mail, ID de chave ou JSON no campo de chave de API.") from None
 
     @property

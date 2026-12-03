@@ -720,7 +720,7 @@ class LiveConversation:
         try:
             if connection.mode != "vertex":
                 raise UserError("O modo Natural ao vivo desta versão requer Vertex AI por projeto. "
-                                "Selecione essa opção em Configurar conexão.")
+                                "Selecione essa opção em Configurações › Conexões.")
             if voice_name not in LIVE_VOICES.values():
                 raise UserError("Selecione uma voz nativa válida em Configurar áudio.")
             try:

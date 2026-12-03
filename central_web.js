@@ -7,7 +7,7 @@ import { APPEARANCE_DEFAULT, LOGO_MAX_STORED, blobToDataUrl, sanitizeAppearance,
 // This view is a client of the existing Jarvis runtime. It never creates a model,
 // captures audio, fabricates records, or infers semantic relationships.
 const $ = id => document.getElementById(id);
-const ui = Object.fromEntries(['connectionDot','connectionLabel','clock','viewport','scene','labels','identifier','emptyState','webglError','nodeTree','recordCount','recordsLimit','search','messages','composer','sendForm','sendButton','commandNotice','activityTitle','activityDescription','activityLed','inputMeter','outputMeter','modeCode','statusText','sceneStats','detailPanel','detailKind','detailTitle','detailMeta','detailContent','evidenceLabel','detailEvidence','detailAssociations','listenButton','stopButton','motionButton','relationForm','relationTarget','relationLabel','linkButton','relationHelp','relationNotice','detailRelations','contextLeader','contextLeaderPath','contextLeaderPoint',
+const ui = Object.fromEntries(['connectionDot','connectionLabel','clock','viewport','scene','labels','identifier','emptyState','webglError','nodeTree','recordCount','recordsLimit','search','messages','composer','sendForm','sendButton','commandNotice','activityTitle','activityDescription','activityLed','inputMeter','outputMeter','statusText','sceneStats','detailPanel','detailKind','detailTitle','detailMeta','detailContent','evidenceLabel','detailEvidence','detailAssociations','listenButton','stopButton','motionButton','relationForm','relationTarget','relationLabel','linkButton','relationHelp','relationNotice','detailRelations','contextLeader','contextLeaderPath','contextLeaderPoint',
   'systemPanel','systemPanelHeader','systemPanelContent','systemPanelSummary','systemDate','systemWeatherTemp','systemWeatherText','systemWeatherPlace',
   'systemCpuFill','systemCpuValue','systemRamFill','systemRamValue','systemGpuFill','systemGpuValue',
   'systemCpuTemp','systemGpuTemp','systemTempSource',
@@ -24,11 +24,11 @@ const KIND_LABELS = {
 // Tipo desconhecido: só a primeira letra vira maiúscula.
 const displayKind = raw => { const text = String(raw ?? '').trim(); if (!text) return ''; return KIND_LABELS[text.toLocaleLowerCase('pt-BR')] || text.charAt(0).toLocaleUpperCase('pt-BR') + text.slice(1); };
 const MODES = {
-  idle:{color:'#6ca9ff',title:'Presente. Pronto para você.',description:'Um espaço para pensar, criar e conectar.',code:'IDLE'},
-  typing:{color:'#68e0f0',title:'Acompanhando sua ideia',description:'Sua digitação dá ritmo ao identificador.',code:'INPUT'},
-  listening:{color:'#57dfbd',title:'Ouvindo você',description:'O movimento acompanha o nível real de entrada.',code:'VOICE IN'},
-  speaking:{color:'#dfb181',title:'Jarvis está falando',description:'A forma responde ao nível real de saída.',code:'VOICE OUT'},
-  thinking:{color:'#b29be9',title:'Organizando o próximo passo',description:'Processando sua solicitação.',code:'THINKING'}
+  idle:{color:'#6ca9ff',title:'Presente. Pronto para você.',description:'Um espaço para pensar, criar e conectar.'},
+  typing:{color:'#68e0f0',title:'Acompanhando sua ideia',description:'Sua digitação dá ritmo ao identificador.'},
+  listening:{color:'#57dfbd',title:'Ouvindo você',description:'O movimento acompanha o nível real de entrada.'},
+  speaking:{color:'#dfb181',title:'Jarvis está falando',description:'A forma responde ao nível real de saída.'},
+  thinking:{color:'#b29be9',title:'Organizando o próximo passo',description:'Processando sua solicitação.'}
 };
 // Aparência (nome e cores): o servidor é a fonte da verdade; o snapshot traz appearance + appearance_sequence.
 let appearance={...APPEARANCE_DEFAULT},appearanceSequence=null;
@@ -228,11 +228,13 @@ const nodeColor = node => groupColor(primaryGroup(node.key));
 const SUB_NODE_SCALES = [1,.78,.62];   // nós ficam menores a cada nível: grupo, subgrupo, sub-subgrupo
 function el(tag, className, text) { const item=document.createElement(tag); if(className)item.className=className; if(text != null)item.textContent=text; return item; }
 function notice(text) { ui.commandNotice.textContent=text; }
+// Único lugar que escreve o aviso da barra (texto e dica). Só troca quando o texto muda, para o leitor de tela não repetir.
+function setStatus(text) { if(ui.statusText.textContent!==text){ ui.statusText.textContent=text; ui.statusText.title=text; } }
 function setConnection(value, error='') {
   const changed=connected!==value;
   connected=value; ui.connectionDot.classList.toggle('online',value);
   ui.connectionLabel.textContent=value?nm('Jarvis conectado'):error?'Sem conexão':'Conectando';
-  if(error) { lastError=error; ui.statusText.textContent=error; }
+  if(error) { lastError=error; setStatus(error); }
   else if(value) lastError='';
   ui.sendButton.disabled=!value || pendingSend || Boolean(queuedSubmission) || Boolean(state.pending) || ['thinking','speaking'].includes(state.activity.mode) || !ui.composer.value.trim();
   ui.listenButton.disabled=!value;
@@ -813,7 +815,7 @@ function applyState(snapshot) {
   ui.sceneStats.textContent=`${count} REGISTRO${count===1?'':'S'} · ${relations.length} LIGAÇ${relations.length===1?'ÃO':'ÕES'} DIRETAS`;
   $('relationLegendStatus').textContent=relations.length?`${relations.length} ligação${relations.length===1?'':'ões'} salva${relations.length===1?'':'s'} · selecione um nó para ler os rótulos.`:'Sem ligações diretas. Selecione uma memória e use “Ligar” para conectar registros reais.';
   renderGraphLegend();
-  ui.statusText.textContent=plain(state.status) || 'Contexto local sincronizado · associações literais, não semântica inferida';
+  setStatus(plain(state.status) || 'Contexto local sincronizado · associações literais, não semântica inferida');
   setConnection(true);
   updateActivity();
   // Update system panel
@@ -1317,7 +1319,6 @@ function updateActivity() {
   const outputUnavailable=mode==='speaking' && state.activity.output_meter_available===false;
   ui.activityDescription.textContent=connected?(outputUnavailable?'Saída de voz ativa · sem medidor disponível.':nm(config.description)):nm('Sua interface local, na mesma sessão.');
   ui.outputMeter.parentElement.title=state.activity.output_meter_available===false?'Sem medidor real de saída neste formato de áudio':'Nível real de saída';
-  ui.modeCode.textContent=config.code;
   ui.inputMeter.style.width=`${state.activity.input_level*100}%`;ui.outputMeter.style.width=`${state.activity.output_level*100}%`;
   renderDevices();renderSessionMode();
   ui.listenButton.classList.toggle('active',mode==='listening');ui.listenButton.querySelector('span').textContent=mode==='listening'?'Ouvindo…':'Usar voz';
@@ -1510,7 +1511,6 @@ function setLayout(next) {
     ui.systemPanel.hidden = layout !== 'central';
   }
   updateCompactMenu();
-  $('layoutLabel').textContent=LAYOUT_NAMES[layout].toLocaleUpperCase('pt-BR');
   document.title=`${appearance.name.toLocaleUpperCase('pt-BR')} · ${LAYOUT_NAMES[layout]}`;
   applyGraphVisibility();updateSelectedContext();applyScenePresentation();
   resize();lastLabels=0;

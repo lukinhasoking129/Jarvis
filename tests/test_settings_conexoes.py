@@ -94,6 +94,19 @@ class FakeApp:
         self.labels += 1
 
 
+class Texto:
+    """Imitação mínima do tk.StringVar (só get/set), para a barra de status sem Tk."""
+
+    def __init__(self, valor):
+        self.valor = valor
+
+    def get(self):
+        return self.valor
+
+    def set(self, valor):
+        self.valor = valor
+
+
 def wait_idle(app, limit=5.0):
     """Espera a thread do consentimento terminar (o teste é que sabe quando)."""
     deadline = time.time() + limit
@@ -224,6 +237,27 @@ class ConnectionGroupTests(unittest.TestCase):
         self.assertEqual(app.connection.mode, "gemini")
         self.assertEqual(app.connection.api_key, FAKE_KEY)
         self.assertEqual(app.labels, 1)
+
+    def test_apply_troca_aviso_de_configurar_por_pronto(self):
+        app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"), FakeService())
+        app.status = Texto(assistente.OPENING_SETUP)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            self.assertEqual(app.status.get(), assistente.OPENING_SETUP)
+            result = settings_host.apply_group(app, "connection", {
+                "mode": "gemini", "api_key": FAKE_KEY}, False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(app.status.get(), "Pronto.")
+
+    def test_apply_mantem_outro_aviso(self):
+        app = FakeApp(Connection(mode="vertex", project="meu-projeto-123"), FakeService())
+        app.status = Texto("Lembrete: revisar cálculo.")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)):
+            result = settings_host.apply_group(app, "connection", {
+                "mode": "gemini", "api_key": FAKE_KEY}, False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(app.status.get(), "Lembrete: revisar cálculo.")
 
     def test_apply_vertex_sem_projeto_recusa_com_mensagem(self):
         app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY))
