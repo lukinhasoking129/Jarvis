@@ -40,6 +40,7 @@ const nm=text=>String(text).replace(/jarvis/gi,nameCase);
 let state = {revision:null,nodes:[],groups:[],edges:[],messages:[],activity:{mode:'idle',input_level:0,output_level:0}};
 let nodes = [], groups = [], edges = [], relations = [], selectedKey = '', query = '';
 let renderedTotal;
+const stageCoordinates=document.querySelectorAll('.stage-coordinate');
 let graphSignature = '', messageSignature = '', detailSignature = '';
 let pendingRelation=null,relationReceiptSequence=0;
 let pendingGroup=null,openAfterRebuild='',groupReceiptSequence=0,groupPanelKey='',groupPanelSignature='',groupPendingTimer=0;
@@ -2581,6 +2582,12 @@ function updateLabels() {
     const projected=projectPosition(link.position);
     link.label.hidden=!link.visible || !link.highlighted || !projected.visible;
     if(!link.label.hidden){link.label.style.left=`${Math.max(90,Math.min(ui.viewport.clientWidth-90,projected.x))}px`;link.label.style.top=`${projected.y}px`;}
+  }
+  // Os textos fixos das laterais são só enfeite: somem enquanto um rótulo de verdade passa por cima.
+  const shown=[...ui.labels.children].filter(label=>!label.hidden).map(label=>label.getBoundingClientRect());
+  for(const deco of stageCoordinates){
+    const d=deco.getBoundingClientRect();
+    deco.classList.toggle('is-covered',shown.some(r=>r.left<d.right && d.left<r.right && r.top<d.bottom && d.top<r.bottom));
   }
 }
 const targetColor=new THREE.Color(),speakingAccent=new THREE.Color('#b596ee');
