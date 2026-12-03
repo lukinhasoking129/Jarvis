@@ -7,8 +7,8 @@ import { APPEARANCE_DEFAULT, LOGO_MAX_STORED, blobToDataUrl, sanitizeAppearance,
 // This view is a client of the existing Jarvis runtime. It never creates a model,
 // captures audio, fabricates records, or infers semantic relationships.
 const $ = id => document.getElementById(id);
-const ui = Object.fromEntries(['connectionDot','connectionLabel','clock','viewport','scene','labels','identifier','emptyState','webglError','nodeTree','recordCount','groupFilter','search','messages','composer','sendForm','sendButton','commandNotice','activityTitle','activityDescription','activityLed','inputMeter','outputMeter','modeCode','statusText','sceneStats','detailPanel','detailKind','detailTitle','detailMeta','detailContent','evidenceLabel','detailEvidence','detailAssociations','listenButton','stopButton','motionButton','relationForm','relationTarget','relationLabel','linkButton','relationHelp','relationNotice','detailRelations','contextLeader','contextLeaderPath','contextLeaderPoint',
-  'systemPanel','systemPanelHeader','systemPanelContent','systemClock','systemDate','systemWeatherTemp','systemWeatherText','systemWeatherPlace',
+const ui = Object.fromEntries(['connectionDot','connectionLabel','clock','viewport','scene','labels','identifier','emptyState','webglError','nodeTree','recordCount','recordsLimit','search','messages','composer','sendForm','sendButton','commandNotice','activityTitle','activityDescription','activityLed','inputMeter','outputMeter','modeCode','statusText','sceneStats','detailPanel','detailKind','detailTitle','detailMeta','detailContent','evidenceLabel','detailEvidence','detailAssociations','listenButton','stopButton','motionButton','relationForm','relationTarget','relationLabel','linkButton','relationHelp','relationNotice','detailRelations','contextLeader','contextLeaderPath','contextLeaderPoint',
+  'systemPanel','systemPanelHeader','systemPanelContent','systemPanelSummary','systemDate','systemWeatherTemp','systemWeatherText','systemWeatherPlace',
   'systemCpuFill','systemCpuValue','systemRamFill','systemRamValue','systemGpuFill','systemGpuValue',
   'systemCpuTemp','systemGpuTemp','systemTempSource',
   'systemBattery','systemBatteryFill','systemBatteryValue','systemBatteryState'].map(id => [id,$(id)]));
@@ -38,7 +38,8 @@ let lastWake={trained_name:null,training:false,enabled:false,last_message:''};
 const nameCase=token=>token===token.toUpperCase()?appearance.name.toLocaleUpperCase('pt-BR'):appearance.name;
 const nm=text=>String(text).replace(/jarvis/gi,nameCase);
 let state = {revision:null,nodes:[],groups:[],edges:[],messages:[],activity:{mode:'idle',input_level:0,output_level:0}};
-let nodes = [], groups = [], edges = [], relations = [], selectedKey = '', query = '', groupFilter = '';
+let nodes = [], groups = [], edges = [], relations = [], selectedKey = '', query = '';
+let renderedTotal;
 let graphSignature = '', messageSignature = '', detailSignature = '';
 let pendingRelation=null,relationReceiptSequence=0;
 let pendingGroup=null,openAfterRebuild='',groupReceiptSequence=0,groupPanelKey='',groupPanelSignature='',groupPendingTimer=0;
@@ -539,30 +540,52 @@ function renderGraphLegend() {
   chipBox.replaceChildren(...chips);
   chipBox.hidden = chips.length === 0;
 }
+// Resumo mostrado na linha do cabeçalho com o bloco Sistema recolhido: só as partes com dado.
+function systemSummaryText(system) {
+  const parts = [];
+  const temp = system.weather?.temp_c;
+  if (typeof temp === 'number' && Number.isFinite(temp)) parts.push(`${Math.round(temp)}°C`);
+  const cpu = system.cpu?.percent;
+  if (typeof cpu === 'number' && Number.isFinite(cpu)) parts.push(`CPU ${Math.round(cpu)}%`);
+  const ram = system.ram?.percent;
+  if (typeof ram === 'number' && Number.isFinite(ram)) parts.push(`RAM ${Math.round(ram)}%`);
+  return parts.join(' · ');
+}
 function updateSystemPanel(system) {
   if (!system || !ui.systemPanel) return;
   ui.systemPanel.hidden = false;
-  
+  if (ui.systemPanelSummary) {
+    const summary = systemSummaryText(system);
+    ui.systemPanelSummary.textContent = summary;
+    ui.systemPanelSummary.title = summary;
+  }
+
   // CPU
   if (ui.systemCpuFill && ui.systemCpuValue) {
+    const row = ui.systemCpuFill.closest('.system-metric');
     const cpu = system.cpu?.percent;
     if (typeof cpu === 'number' && Number.isFinite(cpu)) {
+      row.hidden = false;
       ui.systemCpuFill.style.width = `${Math.max(0, Math.min(100, cpu))}%`;
       ui.systemCpuFill.classList.toggle('alert', cpu > 90);
       ui.systemCpuValue.textContent = `${cpu.toFixed(1)}%`;
       ui.systemCpuValue.classList.toggle('alert', cpu > 90);
     } else {
+      // Sem CPU medida: a linha some em vez de mostrar "indisponível".
+      row.hidden = true;
       ui.systemCpuFill.style.width = '0%';
       ui.systemCpuFill.classList.remove('alert');
-      ui.systemCpuValue.textContent = 'indisponível';
+      ui.systemCpuValue.textContent = '';
       ui.systemCpuValue.classList.remove('alert');
     }
   }
-  
+
   // RAM
   if (ui.systemRamFill && ui.systemRamValue) {
+    const row = ui.systemRamFill.closest('.system-metric');
     const ram = system.ram;
     if (ram && typeof ram.percent === 'number' && Number.isFinite(ram.percent)) {
+      row.hidden = false;
       ui.systemRamFill.style.width = `${Math.max(0, Math.min(100, ram.percent))}%`;
       ui.systemRamFill.classList.toggle('alert', ram.percent > 90);
       const used = typeof ram.used_gb === 'number' && Number.isFinite(ram.used_gb) ? ram.used_gb : 0;
@@ -570,9 +593,11 @@ function updateSystemPanel(system) {
       ui.systemRamValue.textContent = `${used.toFixed(1)} / ${total.toFixed(1)} GB`;
       ui.systemRamValue.classList.toggle('alert', ram.percent > 90);
     } else {
+      // Sem RAM medida: a linha some em vez de mostrar "indisponível".
+      row.hidden = true;
       ui.systemRamFill.style.width = '0%';
       ui.systemRamFill.classList.remove('alert');
-      ui.systemRamValue.textContent = 'indisponível';
+      ui.systemRamValue.textContent = '';
       ui.systemRamValue.classList.remove('alert');
     }
   }
@@ -622,27 +647,25 @@ function updateSystemPanel(system) {
   }
   
   // Weather
-  if (system.weather) {
-    const w = system.weather;
-    if (ui.systemWeatherTemp) {
-      const temp = typeof w.temp_c === 'number' && Number.isFinite(w.temp_c) ? w.temp_c : null;
-      ui.systemWeatherTemp.textContent = temp !== null ? `${temp.toFixed(1)}°C` : 'indisponível';
-    }
-    if (ui.systemWeatherText) {
-      ui.systemWeatherText.textContent = w.text || 'indisponível';
-    }
-    if (ui.systemWeatherPlace) {
-      const place = w.place || 'indisponível';
+  const w = system.weather || {};
+  const weatherTemp = typeof w.temp_c === 'number' && Number.isFinite(w.temp_c) ? w.temp_c : null;
+  if (ui.systemWeatherTemp) {
+    ui.systemWeatherTemp.textContent = weatherTemp !== null ? `${weatherTemp.toFixed(1)}°C` : '';
+  }
+  if (ui.systemWeatherText) {
+    ui.systemWeatherText.textContent = weatherTemp !== null ? (w.text || '') : 'Clima indisponível';
+  }
+  if (ui.systemWeatherPlace) {
+    const place = w.place || '';
+    if (place) {
       const age = typeof w.age_s === 'number' && Number.isFinite(w.age_s) ? w.age_s : null;
       const stale = w.stale === true;
       // Primeiro minuto após a atualização: "agora", não "(0 min)".
       const when = age === null ? '' : age >= 60 ? `(${Math.round(age/60)} min)` : 'agora';
-      ui.systemWeatherPlace.textContent = `${place} ${stale ? '(desatualizado)' : when}`;
+      ui.systemWeatherPlace.textContent = [place, stale ? '(desatualizado)' : when].filter(Boolean).join(' ');
+    } else {
+      ui.systemWeatherPlace.textContent = 'Escolher cidade';
     }
-  } else {
-    if (ui.systemWeatherTemp) ui.systemWeatherTemp.textContent = 'indisponível';
-    if (ui.systemWeatherText) ui.systemWeatherText.textContent = 'indisponível';
-    if (ui.systemWeatherPlace) ui.systemWeatherPlace.textContent = 'indisponível';
   }
   
   // Battery (only for notebook)
@@ -765,11 +788,12 @@ function applyState(snapshot) {
     graphSignature=signature;
     graphDiff=diffNodes(nodes);
     if(selectedKey && !nodeByKey(selectedKey)) selectedKey='';
-    updateGroupFilter(); renderTree(); const diff=graphDiff; rebuildGraph(); renderDetails();renderGroupPanel();updateSelectedContext();
+    renderTree(); const diff=graphDiff; rebuildGraph(); renderDetails();renderGroupPanel();updateSelectedContext();
     if(openAfterRebuild){const key=openAfterRebuild;openAfterRebuild='';if(groupInfo(key))openGroupPanel(key);}
     if(memorySelectKey && nodeByKey(memorySelectKey)){const key=memorySelectKey;memorySelectKey='';selectAndFlyToNode(key);$('memoryNotice').textContent=$('recordsNotice').textContent;}
     if(diff)announceDiff(diff);
   }
+  else if(state.total!==renderedTotal) renderTree();
   renderMessages();
   checkBubble();
   if(queuedSubmission && state.messages.filter(m=>isUserRole(m.role) && plain(m.text).trim()===queuedSubmission.text).length>queuedSubmission.previousCount) {
@@ -809,19 +833,8 @@ async function poll() {
   } catch(error) { if(!destroyed)setConnection(false,error.name==='AbortError'?nm('Jarvis não respondeu. Reconectando…'):error.message); }
   finally { clearTimeout(timeout); requestController=null; if(!destroyed)pollTimer=setTimeout(poll,document.hidden?1000:250); }
 }
-function updateGroupFilter() {
-  const previous=groupFilter;
-  const options=[el('option','','Todos os grupos')]; options[0].value='';
-  const addGroup=(group,level)=>{
-    if(edges.some(e=>e.group_key===group.key)){const option=el('option','',`${'   '.repeat(level)}${level?'↳ ':''}${groupDisplay(group)}`);option.value=group.key;options.push(option);}
-    for(const child of subgroupsOf(group.key))addGroup(child,level+1);
-  };
-  for(const group of groups.filter(g=>!g.parent_key))addGroup(group,0);
-  ui.groupFilter.replaceChildren(...options);
-  groupFilter=options.some(o=>o.value===previous)?previous:'';ui.groupFilter.value=groupFilter;
-}
 function visibleNodes() {
-  return nodes.filter(n=>(!groupFilter || memberships(n.key).some(e=>e.group_key===groupFilter)) && (!query || [n.title,n.kind,n.node_type,n.source,n.content].some(value=>plain(value).toLocaleLowerCase('pt-BR').includes(query))));
+  return nodes.filter(n=>(!query || [n.title,n.kind,n.node_type,n.source,n.content].some(value=>plain(value).toLocaleLowerCase('pt-BR').includes(query))));
 }
 
 // Persistent collapsed state for groups (survives renderTree rebuilds)
@@ -886,21 +899,20 @@ function buildTree() {
   return tree;
 }
 
-// Filter tree nodes based on query and groupFilter
-function filterTree(tree, query, groupFilter) {
+// Filter tree nodes based on query
+function filterTree(tree, query) {
   const filtered = { ...tree, children: [] };
   
   function filterNode(node) {
     if (node.isGroup) {
       // Groups are always shown if they have visible children
       const visibleChildren = node.children.map(filterNode).filter(Boolean);
-      if (visibleChildren.length > 0 || node.level === 0 || (node.isSub && !query && !groupFilter)) {
+      if (visibleChildren.length > 0 || node.level === 0 || (node.isSub && !query)) {
         return { ...node, children: visibleChildren, expanded: node.expanded };
       }
       return null;
     } else {
       // Filter nodes
-      if (groupFilter && !memberships(node.key).some(e => e.group_key === groupFilter)) return null;
       if (query && ![node.label, node.nodeData?.kind, node.nodeData?.node_type, node.nodeData?.source, node.nodeData?.content]
           .some(value => plain(value).toLocaleLowerCase('pt-BR').includes(query))) return null;
       return node;
@@ -912,14 +924,23 @@ function filterTree(tree, query, groupFilter) {
 }
 
 function renderTree() {
+  const focusedKey = ui.nodeTree.contains(document.activeElement) ? (document.activeElement.closest('[role=treeitem]')?.dataset.key ?? null) : null;
+  const scrollBefore = ui.nodeTree.scrollTop;
   const tree = buildTree();
-  const filteredTree = filterTree(tree, query, groupFilter);
+  const filteredTree = filterTree(tree, query);
   
   const visibleNodeCount = countVisibleNodes(filteredTree);
-  ui.recordCount.textContent = query || groupFilter ? `${visibleNodeCount}/${nodes.length}` : String(nodes.length);
-  
-  if (!visibleNodeCount) { 
-    ui.nodeTree.replaceChildren(el('div','list-empty',nodes.length?'Nenhum registro corresponde aos filtros.':'Nenhum registro carregado. O identificador não representa uma memória.')); 
+  const total = state.total;
+  renderedTotal = total;
+  const hasTotal = Number.isSafeInteger(total) && total > nodes.length;
+  ui.recordCount.textContent = query ? `${visibleNodeCount}/${nodes.length}` : hasTotal ? `${nodes.length} de ${total}` : String(nodes.length);
+  // Só reescreve o aviso quando muda: role=status anuncia de novo a cada atribuição.
+  const limitText = hasTotal ? `Mostrando ${nodes.length} de ${total} registros. A busca procura só nesses.` : '';
+  if (ui.recordsLimit.textContent !== limitText) ui.recordsLimit.textContent = limitText;
+  if (ui.recordsLimit.hidden !== !hasTotal) ui.recordsLimit.hidden = !hasTotal;
+
+  if (!visibleNodeCount) {
+    ui.nodeTree.replaceChildren(el('div','list-empty',nodes.length?'Nenhum registro corresponde à busca.':'Nenhum registro carregado. O identificador não representa uma memória.'));
     return; 
   }
   
@@ -928,8 +949,13 @@ function renderTree() {
   function renderNode(node, depth = 0) {
     const nodeEl = el('div', 'tree-node');
     nodeEl.dataset.key = node.key;
-    
+
     const item = el('div', 'tree-item');
+    item.dataset.key = node.key;
+    item.setAttribute('role', 'treeitem');
+    item.setAttribute('aria-level', String(depth + 1));
+    item.tabIndex = -1;
+    if (!node.isGroup) item.setAttribute('aria-selected', String(node.key === selectedKey));
     if (!node.isGroup && node.key === selectedKey) item.classList.add('selected');
     
     // Indentation
@@ -943,6 +969,9 @@ function renderTree() {
       const toggle = el('button', 'tree-toggle', '▸');
       toggle.setAttribute('aria-expanded', String(node.expanded));
       toggle.setAttribute('aria-label', node.expanded ? 'Recolher grupo' : 'Expandir grupo');
+      toggle.tabIndex = -1;
+      toggle.setAttribute('aria-hidden', 'true');
+      item.setAttribute('aria-expanded', String(node.expanded));
       toggle.addEventListener('click', (e) => {
         e.stopPropagation();
         if (node.expanded) {
@@ -954,15 +983,16 @@ function renderTree() {
       });
       item.appendChild(toggle);
     } else if (node.isGroup) {
-      // Empty group - placeholder
-      item.appendChild(el('div', 'tree-indent'));
+      // Empty group - placeholder with the same width as the toggle arrow
+      item.appendChild(el('div', 'tree-toggle-spacer'));
     }
     
-    const icon = node.isGroup 
-      ? el('span', 'tree-icon', node.isSub ? '📂' : '📁')
-      : el('span', 'tree-icon', plain(node.nodeData?.node_type || node.nodeData?.kind || 'R').slice(0,1).toLocaleUpperCase('pt-BR'));
-    if (!node.isGroup) icon.style.setProperty('--node-color', nodeColor(node.nodeData));
-    item.appendChild(icon);
+    if (!node.isGroup) {
+      const icon = el('span', 'tree-icon', plain(node.nodeData?.node_type || node.nodeData?.kind || 'R').slice(0,1).toLocaleUpperCase('pt-BR'));
+      icon.setAttribute('aria-hidden', 'true');
+      icon.style.setProperty('--node-color', nodeColor(node.nodeData));
+      item.appendChild(icon);
+    }
     
     const label = el('div', 'tree-label');
     label.append(el('strong', '', node.label));
@@ -988,6 +1018,7 @@ function renderTree() {
     
     if (node.isGroup && node.expanded && node.children.length > 0) {
       const childrenEl = el('div', 'tree-children');
+      childrenEl.setAttribute('role', 'group');
       for (const child of node.children) {
         childrenEl.appendChild(renderNode(child, depth + 1));
       }
@@ -1002,6 +1033,18 @@ function renderTree() {
   }
   
   ui.nodeTree.replaceChildren(fragment);
+  ui.nodeTree.scrollTop = scrollBefore;
+  const treeItemsNow = [...ui.nodeTree.querySelectorAll('[role=treeitem]')];
+  const focusBack = focusedKey === null ? null : treeItemsNow.find(item => item.dataset.key === focusedKey) ?? null;
+  const rovingTarget = focusBack ?? treeItemsNow.find(item => item.getAttribute('aria-selected') === 'true') ?? treeItemsNow[0];
+  if (rovingTarget) setRovingItem(rovingTarget);
+  if (focusBack) focusBack.focus({ preventScroll: true });
+  else if (focusedKey !== null && rovingTarget) rovingTarget.focus({ preventScroll: true });
+}
+
+// Teclado da árvore (padrão tree do WAI-ARIA): só um treeitem fica com tabindex="0".
+function setRovingItem(target) {
+  for (const item of ui.nodeTree.querySelectorAll('[role=treeitem]')) item.tabIndex = item === target ? 0 : -1;
 }
 
 function countTreeNodes(node) {
@@ -1298,8 +1341,33 @@ ui.sendForm.addEventListener('submit',async event=>{
   if(accepted){queuedSubmission={text,previousCount,receiptSequence};notice(nm('Comando recebido. Aguardando confirmação no histórico…'));}
   pendingSend=false;updateActivity();
 });
-ui.search.addEventListener('input',()=>{query=ui.search.value.trim().toLocaleLowerCase('pt-BR');renderTree();applyGraphVisibility();});
-ui.groupFilter.addEventListener('change',()=>{groupFilter=ui.groupFilter.value;renderTree();applyGraphVisibility();});
+ui.search.addEventListener('input',()=>{query=ui.search.value.trim().toLocaleLowerCase('pt-BR');ui.nodeTree.scrollTop=0;renderTree();applyGraphVisibility();});
+ui.nodeTree.addEventListener('keydown',event=>{
+  const item=event.target;
+  if(!item.matches || !item.matches('[role=treeitem]') || event.altKey || event.ctrlKey || event.metaKey) return;
+  const visible=[...ui.nodeTree.querySelectorAll('[role=treeitem]')].filter(el=>el.getClientRects().length>0);
+  const index=visible.indexOf(item);
+  const go=target=>{if(target){setRovingItem(target);target.focus();}};
+  const expanded=item.getAttribute('aria-expanded');
+  const toggle=item.querySelector(':scope > .tree-toggle');
+  switch(event.key){
+    case 'ArrowDown': go(visible[index+1]); break;
+    case 'ArrowUp': go(visible[index-1]); break;
+    case 'Home': go(visible[0]); break;
+    case 'End': go(visible[visible.length-1]); break;
+    case 'ArrowRight':
+      if(expanded==='false') toggle?.click();
+      else if(expanded==='true') go(item.parentElement.querySelector(':scope > .tree-children > .tree-node > [role=treeitem]'));
+      break;
+    case 'ArrowLeft':
+      if(expanded==='true') toggle?.click();
+      else go(item.closest('.tree-children')?.closest('.tree-node')?.querySelector(':scope > .tree-item'));
+      break;
+    case 'Enter': case ' ': item.click(); break;
+    default: return;
+  }
+  event.preventDefault();
+});
 $('closeDetail').addEventListener('click',()=>selectNode('',false));
 $('refreshButton').addEventListener('click',()=>void command('refresh'));
 $('reviewButton').addEventListener('click',()=>void command('review'));
@@ -1840,7 +1908,7 @@ for(const button of document.querySelectorAll('.pane-toggle'))button.addEventLis
 applyPanes();
 // System panel collapsible with localStorage persistence
 const SYSTEM_PANEL_KEY = 'jarvis.central.systemPanel';
-let systemPanelCollapsed = false;
+let systemPanelCollapsed = true;
 try {
   const saved = localStorage.getItem(SYSTEM_PANEL_KEY);
   if (saved === 'true' || saved === 'false') {
@@ -1866,16 +1934,13 @@ if (ui.systemPanel && ui.systemPanelHeader) {
 function clock() {
   const now = new Date();
   ui.clock.textContent = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit'}).format(now);
-  // Update system panel clock (with seconds) and full date (lowercase, no text-transform:capitalize)
-  if (ui.systemClock) {
-    ui.systemClock.textContent = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);
-  }
+  // Full date for the system panel (lowercase, no text-transform:capitalize)
   if (ui.systemDate) {
     const dateStr = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(now);
     ui.systemDate.textContent = dateStr.toLowerCase();
   }
 }
-clock();const clockTimer=setInterval(clock,1000); // Update every second for system panel
+clock();const clockTimer=setInterval(clock,1000); // Data e hora do topo
 
 // One renderer and one requestAnimationFrame chain. Every record mesh derives
 // from a server node; group rails derive only from explicit server memberships.
@@ -2674,7 +2739,7 @@ window.jarvisTree = {
   // Tree structure
   getTree: () => {
     const tree = buildTree();
-    return filterTree(tree, query, groupFilter);
+    return filterTree(tree, query);
   },
   
   getGroups: () => groups.map(g => ({ key: g.key, label: g.label, count: edges.filter(e => e.group_key === g.key).length })),
@@ -2714,7 +2779,6 @@ window.jarvisTree = {
   
   // Search and filter
   setSearch: (searchQuery) => { query = searchQuery; renderTree(); return { ok: true }; },
-  setGroupFilter: (groupKey) => { groupFilter = groupKey || ''; ui.groupFilter.value = groupFilter; renderTree(); return { ok: true }; },
   
   // Tree state
   expandGroup: (groupKey) => {

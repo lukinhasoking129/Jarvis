@@ -569,9 +569,9 @@ async def scenario(host, server, port, process, fixture, report):
         graph = await page.evaluate(DIAG)
         report['graph_measurements'] = assert_graph(graph, fixture)
         report['graph_diagnostics'] = graph
-        counts = await page.evaluate("({records:document.getElementById('recordCount').textContent,stats:document.getElementById('sceneStats').textContent,legend:document.getElementById('relationLegendStatus').textContent,groupOptions:document.getElementById('groupFilter').options.length-1})")
+        counts = await page.evaluate("({records:document.getElementById('recordCount').textContent,stats:document.getElementById('sceneStats').textContent,legend:document.getElementById('relationLegendStatus').textContent,groupRows:[...document.querySelectorAll('#nodeTree .tree-node')].filter(e=>/^(grupo|sub):/.test(e.dataset.key||'')).length})")
         assert str(fixture['nodes']) in counts['records'] and '20' in counts['stats'] and '20' in counts['legend']
-        assert counts['groupOptions'] == fixture['groups']
+        assert counts['groupRows'] == fixture['groups']
         assert len({counts['records'], counts['stats'], counts['legend']}) == 3
         report['dom_counts'] = counts
         identity = await page.evaluate("(()=>{const e=document.getElementById('identifier');return {text:e.textContent,orb:!!e.querySelector('svg.identity-orb'),monograms:[...document.querySelectorAll('.monogram,.identifier-letter')].map(e=>e.textContent)}})()")
