@@ -179,16 +179,11 @@ select{width:100%;border:1px solid #263348;border-radius:4px;color:#a4b4c9;backg
 .chat-symbol svg{width:17px;height:17px}
 .conversation-heading h2{font-size:15px;letter-spacing:-.2px;font-weight:500;margin:0}
 .conversation-heading>div>span{display:block;font-size:9px;color:#6f839d;margin-top:6px}
-.chat-live{margin-left:auto;width:5px;height:5px;border:1px solid #698f8b;border-radius:50%}
-.conversation-rule{display:flex;align-items:center;gap:10px;font-size:6px;letter-spacing:1.4px;color:#58708b;padding:0 22px}
-.conversation-rule::before,.conversation-rule::after{content:"";flex:1;height:1px;background:#24384c66}
-.conversation-rule span{white-space:nowrap}
 .messages{flex:1;min-height:100px;overflow-y:auto;padding:24px 22px 12px;scrollbar-width:thin;scrollbar-color:#2f4459 transparent;overscroll-behavior:contain}
 .chat-empty{height:100%;min-height:220px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:0 10px 22px}
 .chat-empty-monogram{color:#8aadc6;margin-bottom:20px;display:block;width:38px;height:38px;opacity:.8}
 .chat-empty h3{font-size:22px;line-height:1.45;font-weight:400;color:#bacbdf;letter-spacing:-.6px;margin:0 0 14px}
 .chat-empty p{font-size:11px;line-height:1.9;color:#7186a0;margin:0}
-.chat-empty>div{font-size:6px;letter-spacing:1.2px;color:#4c637e;margin-top:27px}
 .chat-message{margin-bottom:24px;animation:message-in .2s ease-out}
 .message-role{display:flex;align-items:center;gap:8px;font-size:7px;letter-spacing:1.5px;color:#7bbad7;margin-bottom:9px}
 .message-role::before{content:"⊙";font-size:16px;font-weight:400;width:18px;height:18px;border:1px solid #54738a66;border-radius:50%;display:grid;place-items:center;letter-spacing:0;line-height:1}
@@ -196,6 +191,7 @@ select{width:100%;border:1px solid #263348;border-radius:4px;color:#a4b4c9;backg
 .chat-message.user .message-role::before{content:"↗";border-color:#3e4c6266}
 .message-text{font-size:12px;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;color:#b9cce2}
 .chat-message.user .message-text{background:#1c2b3b66;border:1px solid #35475d44;padding:11px 13px;border-radius:1px 8px 8px 8px;color:#cbd8e8}
+.message-cut{margin-top:6px;font-size:10px;line-height:1.6;color:#be9b74}
 .compose-area{padding:0 19px 17px}
 .command-notice{font-size:10px;color:#be9b74;line-height:1.6;min-height:17px;margin:0 3px 6px}
 .command-notice:empty{min-height:0;margin:0}
@@ -224,7 +220,6 @@ select{width:100%;border:1px solid #263348;border-radius:4px;color:#a4b4c9;backg
 .conversation-footer{border-top:1px solid var(--line);padding:15px 21px;display:flex;justify-content:space-between;align-items:center;gap:6px}
 .conversation-footer>button{font-size:9px;color:#a6b9ce;padding:0;white-space:nowrap}
 .conversation-footer>button>span{color:#63839f;margin-left:6px}
-.conversation-footer>span{font-size:7px;color:#576d87;white-space:nowrap}
 .statusbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:0 25px;border-top:1px solid var(--line);background:#0a111b;font-size:7px;letter-spacing:1px;color:#6a809b;z-index:7}
 .statusbar>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #statusText{font-size:8px;letter-spacing:.2px;color:#69829e}
@@ -260,7 +255,6 @@ to{opacity:1;transform:translateY(0)}
 .conversation-heading{padding-left:19px;padding-right:19px}
 .conversation-heading>div>span{font-size:8px}
 .conversation-footer{padding:15px}
-.conversation-footer>span{font-size:6px}
 .messages{padding:22px 19px}
 .chat-empty{padding-left:4px}
 .chat-empty h3{font-size:20px}
@@ -294,10 +288,8 @@ to{opacity:1;transform:translateY(0)}
 .chat-symbol{width:29px;height:29px}
 .messages{padding:23px 16px 10px}
 .compose-area{padding:0 13px 15px}
-.conversation-rule{padding:0 15px;font-size:5px;letter-spacing:1px}
 .chat-empty h3{font-size:19px}
 .chat-empty p{font-size:10px}
-.conversation-footer>span{display:none}
 .message-text{font-size:11px}
 .empty-state strong{font-size:10px}
 .empty-state>span:last-child{font-size:8px}
@@ -335,16 +327,13 @@ to{opacity:1;transform:translateY(0)}
 .library{order:3;padding:18px}
 .conversation-heading{padding:21px 22px}
 .conversation-heading>div>span{font-size:10px}
-.conversation-rule{font-size:6px;letter-spacing:1.2px;padding:0 22px}
 .messages{padding:22px;min-height:180px}
 .chat-empty{padding:15px 5px}
 .chat-empty h3{font-size:23px}
 .chat-empty p{font-size:11px}
-.chat-empty>div{margin-top:18px}
 .chat-empty-monogram{margin-bottom:10px}
 .compose-area{padding:0 20px 17px}
 .conversation-footer{padding:18px 23px}
-.conversation-footer>span{display:block;font-size:8px}
 .compose-area textarea{font-size:12px;min-height:80px}
 .message-text{font-size:12px}
 .top-nav{gap:14px;margin-right:0}
@@ -459,12 +448,11 @@ to{opacity:1;transform:translateY(0)}
 :root[data-layout=panel] .conversation-heading h2{font-size:12px}
 :root[data-layout=panel] .conversation-heading>div>span{font-size:8px;margin-top:3px}
 :root[data-layout=panel] .chat-symbol{width:26px;height:26px}
-:root[data-layout=panel] .conversation-rule{display:none}
 :root[data-layout=panel] .messages{padding:9px 14px 5px;min-height:0}
 :root[data-layout=panel] .chat-empty{min-height:0;padding:0;justify-content:center}
 :root[data-layout=panel] .chat-empty h3{font-size:17px;line-height:1.35;margin:0 0 7px}
 :root[data-layout=panel] .chat-empty p{font-size:10px;line-height:1.5}
-:root[data-layout=panel] :is(.chat-empty-monogram,.chat-empty>div){display:none}
+:root[data-layout=panel] .chat-empty-monogram{display:none}
 :root[data-layout=panel] .chat-message{margin-bottom:14px}
 :root[data-layout=panel] .message-role{font-size:7px;margin-bottom:5px}
 :root[data-layout=panel] .message-text{font-size:12px;line-height:1.65}
@@ -480,7 +468,6 @@ to{opacity:1;transform:translateY(0)}
 @media(max-width:340px){.session-mode-label{display:none}}
 :root[data-layout=panel] .conversation-footer{padding:6px 14px;min-height:28px;flex-shrink:0;gap:8px}
 :root[data-layout=panel] .conversation-footer>button{font-size:8px}
-:root[data-layout=panel] .conversation-footer>span{display:none}
 :root[data-layout=panel] #selectedContext{margin-left:auto;color:#8fb9ce}
 :root[data-layout=panel] .command-notice{max-height:34px;overflow-y:auto;font-size:10px}
 :root:is([data-layout=panel],[data-layout=compact]) .identifier-badge{width:20px;height:20px;stroke-width:1.5;opacity:.85}

@@ -333,5 +333,13 @@ class NativeHUDTests(unittest.TestCase):
             self.assertEqual(ORIGINAL_BRANDED_EXE(self.fx.exe, 'Sexta'), Path('copia.exe'))
 
 
+class PanelMinimumTest(unittest.TestCase):
+    def test_panel_minimum_shows_messages(self):
+        main = Path(__file__).resolve().parents[1] / 'native_hud' / 'main.cjs'
+        text = main.read_text(encoding='utf-8')
+        self.assertIn('panel: { w: 300, h: 440 }', text)
+        self.assertNotIn('h: 340', text)
+
+
 if __name__ == '__main__':
     unittest.main()

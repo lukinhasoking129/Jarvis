@@ -107,5 +107,12 @@ class NarrowWindowTest(unittest.TestCase):
         self.assertTrue(any(regra.get("white-space") == "normal" for regra in regras))
 
 
+class OpeningMessageTest(unittest.TestCase):
+    def test_mensagem_de_abertura_aponta_o_seletor_modo(self):
+        codigo = read("assistente.py")
+        self.assertNotIn("Em Configurações → Sistema, escolha", codigo)
+        self.assertIn("use o seletor Modo, abaixo da caixa de mensagem", codigo)
+
+
 if __name__ == "__main__":
     unittest.main()

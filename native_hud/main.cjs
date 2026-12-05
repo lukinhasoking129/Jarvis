@@ -96,7 +96,7 @@ let centralBounds = null, floatMemory = null, restoreBounds = null, currentShape
 const userSize = { panel: null, compact: null };
 let compactBase = null;           // largura padrão do Compacto (referência do zoom)
 let resizeSession = null;         // { edge, start, cursor, timer }
-const MIN_SIZE = { central: { w: 900, h: 620 }, panel: { w: 300, h: 340 }, compact: { w: 96, h: 96 } };
+const MIN_SIZE = { central: { w: 900, h: 620 }, panel: { w: 300, h: 440 }, compact: { w: 96, h: 96 } };
 const MAX_COMPACT = 480;
 const EDGES = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
 const features = Object.freeze({ nativeHUD: true, transparent: true, alwaysOnTop: true,

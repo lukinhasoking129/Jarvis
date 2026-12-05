@@ -1293,20 +1293,51 @@ function renderDetails() {
   ui.relationHelp.textContent=!eligibleMemory(node)?'Ligações salvas exigem memórias aprovadas. Este registro ainda não é uma memória elegível.':!targets.length?'Aprove outra memória para criar uma ligação direta.':'Crie uma ligação explícita entre memórias. A seta indica origem → destino; nada é inferido.';
   for(const control of ui.relationForm.elements)control.disabled=Boolean(pendingRelation) || !connected;
 }
+function roleLabel(role) {
+  const lower=role.toLocaleLowerCase('pt-BR');
+  if(isUserRole(lower))return 'VOCÊ';
+  if(lower==='assistant' || lower.startsWith('jarvis') || lower.startsWith(appearance.name.toLocaleLowerCase('pt-BR')))return appearance.name.toLocaleUpperCase('pt-BR');
+  return (role || 'SISTEMA').toLocaleUpperCase('pt-BR');
+}
+function messageElement(message, n) {
+  const role=plain(message.role),user=isUserRole(role);
+  const item=el('article',`chat-message ${user?'user':'assistant'}`);
+  item.dataset.n=n;item.dataset.role=role;
+  item.append(el('div','message-role',roleLabel(role)),el('div','message-text',plain(message.text)));
+  if(message.truncated===true)item.append(el('div','message-cut','Mensagem cortada: só o começo aparece aqui.'));
+  return item;
+}
+function renameMessageRoles() {
+  for(const article of ui.messages.querySelectorAll('.chat-message'))article.querySelector('.message-role').textContent=roleLabel(article.dataset.role);
+}
 function renderMessages() {
   const messages=state.messages;
   const signature=JSON.stringify([messages,state.messages_truncated,state.message_count]);if(signature===messageSignature)return;messageSignature=signature;
-  if(!messages.length){ui.messages.replaceChildren(emptyChatTemplate.cloneNode(true));return;}
+  if(!messages.length){ui.messages.replaceChildren(emptyChatTemplate.cloneNode(true));renderStaticNames();return;}
   const nearBottom=ui.messages.scrollHeight-ui.messages.scrollTop-ui.messages.clientHeight<75;
-  const fragment=document.createDocumentFragment();
-  if(state.messages_truncated)fragment.append(el('div','history-notice',nm('Exibindo as mensagens mais recentes. O histórico anterior continua salvo.')));
-  for(const message of messages) {
-    const role=plain(message.role).toLocaleLowerCase('pt-BR'),user=isUserRole(role);
-    const item=el('article',`chat-message ${user?'user':'assistant'}`);
-    item.append(el('div','message-role',user?'VOCÊ':role==='assistant' || role.startsWith('jarvis') || role.startsWith(appearance.name.toLocaleLowerCase('pt-BR'))?appearance.name.toLocaleUpperCase('pt-BR'):plain(message.role || 'SISTEMA').toLocaleUpperCase('pt-BR')),el('div','message-text',plain(message.text)));fragment.append(item);
+  const notice=state.messages_truncated?el('div','history-notice','Mostrando as mensagens mais recentes. As anteriores não aparecem aqui.'):null;
+  // Cada mensagem tem um número que só cresce: a primeira da lista é count - tamanho + 1.
+  const count=Number(state.message_count)||messages.length,first=count-messages.length+1;
+  const shown=[...ui.messages.querySelectorAll('.chat-message')];
+  const lastN=shown.length?Number(shown[shown.length-1].dataset.n):0;
+  // Só acrescenta se o que está na tela bate com a lista nova; as que saíram do começo são tiradas.
+  const acrescenta=shown.length>0 && shown.every(a=>{const i=Number(a.dataset.n)-first;return i<0 || (i<messages.length && a.dataset.role===plain(messages[i].role) && a.querySelector('.message-text').textContent===plain(messages[i].text));});
+  if(acrescenta) {
+    for(const a of shown)if(Number(a.dataset.n)<first)a.remove();
+    // O aviso que já está na tela fica; só entra ou sai quando o corte muda.
+    const aviso=ui.messages.querySelector('.history-notice');
+    if(notice && !aviso)ui.messages.prepend(notice);
+    else if(!notice && aviso)aviso.remove();
+    const fragment=document.createDocumentFragment();
+    messages.forEach((message,i)=>{if(first+i>lastN)fragment.append(messageElement(message,first+i));});
+    ui.messages.append(fragment);
+  } else {
+    const fragment=document.createDocumentFragment();
+    if(notice)fragment.append(notice);
+    messages.forEach((message,i)=>fragment.append(messageElement(message,first+i)));
+    ui.messages.replaceChildren(fragment);
   }
-  ui.messages.replaceChildren(fragment);
-  if(nearBottom || messages.length<=2)ui.messages.scrollTop=ui.messages.scrollHeight;
+  if(!shown.length || nearBottom)ui.messages.scrollTop=ui.messages.scrollHeight;
 }
 function currentMode() {
   const serverMode=state.activity.mode;
@@ -1321,7 +1352,7 @@ function updateActivity() {
   ui.outputMeter.parentElement.title=state.activity.output_meter_available===false?'Sem medidor real de saída neste formato de áudio':'Nível real de saída';
   ui.inputMeter.style.width=`${state.activity.input_level*100}%`;ui.outputMeter.style.width=`${state.activity.output_level*100}%`;
   renderDevices();renderSessionMode();
-  ui.listenButton.classList.toggle('active',mode==='listening');ui.listenButton.querySelector('span').textContent=mode==='listening'?'Ouvindo…':'Usar voz';
+  ui.listenButton.classList.toggle('active',mode==='listening');ui.listenButton.querySelector('span').textContent=mode==='listening'?'Ouvindo…':'Usar voz';ui.listenButton.setAttribute('aria-pressed',String(mode==='listening'));
   $('listenMenu').textContent=mode==='listening'?'Parar escuta':'Usar voz';$('listenMenu').setAttribute('aria-pressed',String(mode==='listening'));
   updateOrbLabel();
   $('compactMenuStatus').textContent=Date.now()<nativeErrorUntil?nativeErrorText:(ui.commandNotice.textContent || (connected?nm(config.title):nm('Aguardando conexão com Jarvis')));
@@ -1405,7 +1436,7 @@ function applyAppearance(value) {
   MODES.idle.color=appearance.core;MODES.typing.color=appearance.typing;MODES.listening.color=appearance.listening;
   MODES.speaking.color=appearance.speaking;MODES.thinking.color=appearance.thinking;
   applySceneColors();void renderLogo();
-  messageSignature='';renderMessages();   // antes dos nomes estáticos: o modelo do chat vazio também tem 'Jarvis'
+  renameMessageRoles();
   renderStaticNames();updateCompactMenu();updateActivity();
   if(connected)ui.connectionLabel.textContent=nm('Jarvis conectado');
   document.title=`${appearance.name.toLocaleUpperCase('pt-BR')} · ${LAYOUT_NAMES[layout]}`;
