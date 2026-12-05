@@ -490,8 +490,8 @@ class App:
         self.chat.tag_config("user_speaker", foreground="#edbb79",
                              font=("Segoe UI Semibold", 9), spacing1=10)
         self.chat.tag_config("message", foreground=FG, spacing3=10)
-        self.append(appearance.assistant_name(self).upper(), "Seu espaço está pronto. Em Configurações → Sistema, escolha "
-                    "o modo de conversa; na Central, explore suas memórias.")
+        self.append(appearance.assistant_name(self).upper(), "Seu espaço está pronto. Para trocar o modo de conversa, use o seletor Modo, abaixo da caixa de mensagem; "
+                    "na Central, explore suas memórias.")
 
         utility = tk.Frame(self.body, bg=DEEP)
         utility.grid(row=3, column=0, sticky="ew", pady=(4, 2))
