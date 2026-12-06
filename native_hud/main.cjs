@@ -91,11 +91,12 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
 }
 let win, handshakeTimer, applying = false, hasPresentation = false;
 let presentation = { layout: 'central', menuOpen: false, onTop: true, bubble: false };
-let centralBounds = null, floatMemory = null, restoreBounds = null, currentShape = 'rounded';
+let centralBounds = null, floatMemory = { panel: null, compact: null }, restoreBounds = null, currentShape = 'rounded';
 // Tamanhos escolhidos pelo usuário (arrastando as alças). Sobrevivem a trocas de modo.
 const userSize = { panel: null, compact: null };
 let compactBase = null;           // largura padrão do Compacto (referência do zoom)
 let resizeSession = null;         // { edge, start, cursor, timer }
+let lastMove = null;              // { asked, got }: o último pedido do moveBy e onde a janela ficou
 const MIN_SIZE = { central: { w: 900, h: 620 }, panel: { w: 300, h: 440 }, compact: { w: 96, h: 96 } };
 const MAX_COMPACT = 480;
 const EDGES = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
@@ -108,17 +109,23 @@ function fail(message) {
   app.quit();
 }
 function matchingDisplay(bounds) { return screen.getDisplayMatching(bounds); }
-function floatDisplay() {
-  return (floatMemory && screen.getAllDisplays().find(d => d.id === floatMemory.displayId))
+// Cada modo flutuante lembra o seu lugar; sem memória, o Compacto começa onde o Painel está.
+function anchorFor(layout) {
+  return floatMemory[layout] || floatMemory[layout === 'panel' ? 'compact' : 'panel'];
+}
+function floatDisplay(layout) {
+  const anchor = anchorFor(layout);
+  return (anchor && screen.getAllDisplays().find(d => d.id === anchor.displayId))
     || matchingDisplay(win.getBounds());
 }
-function remember() {
+function remember(userMove = false) {
   if (!win || win.isDestroyed() || applying || !hasPresentation || win.isMinimized()) return;
   const b = win.getBounds();
   if (presentation.layout === 'central') centralBounds = { ...b };
-  else {
+  // Menu ou balão empurra a janela para caber na tela: esse lugar não é o da orbe.
+  else if (userMove || !(presentation.menuOpen || presentation.bubble)) {
     const d = matchingDisplay(b);
-    floatMemory = { right: b.x + b.width, bottom: b.y + b.height,
+    floatMemory[presentation.layout] = { right: b.x + b.width, bottom: b.y + b.height,
       displayId: d.id, workArea: { ...d.workArea } };
   }
 }
@@ -213,8 +220,8 @@ function present(value, topologyChange = false) {
   applying = true;
   try {
     const d = value.layout === 'central'
-      ? matchingDisplay(centralBounds || win.getBounds()) : floatDisplay();
-    let anchor = floatMemory;
+      ? matchingDisplay(centralBounds || win.getBounds()) : floatDisplay(value.layout);
+    let anchor = anchorFor(value.layout);
     if (anchor && topologyChange) {
       // Retain distance from the display edges when work-area/DPI changes.
       anchor = { right: d.workArea.x + d.workArea.width - Math.max(0,
@@ -323,10 +330,7 @@ if (target) app.whenReady().then(() => {
     // Main frame AND exact WebContents AND exact authenticated origin.
     if (event.sender !== wc || event.senderFrame !== wc.mainFrame
       || new URL(event.senderFrame.url).origin !== target.origin) throw new Error('Origem não autorizada');
-    if (action === 'setPresentation') {
-      if (value.layout !== presentation.layout) floatMemory = null;
-      return present(value);
-    }
+    if (action === 'setPresentation') return present(value);
     if (action === 'getState') return state();
     if (action === 'resizeBegin') {
       if (!value || typeof value !== 'object' || typeof value.edge !== 'string') throw new Error('Redimensionamento inválido');
@@ -355,16 +359,21 @@ if (target) app.whenReady().then(() => {
         || Object.keys(value).some(k => k !== 'dx' && k !== 'dy')
         || !Number.isFinite(value.dx) || !Number.isFinite(value.dy)
         || Math.abs(value.dx) > 512 || Math.abs(value.dy) > 512) throw new Error('Movimento inválido');
-      const b = win.getBounds();
-      const proposed = { ...b, x: b.x + Math.round(value.dx), y: b.y + Math.round(value.dy) };
-      win.setBounds(geo.clampBounds(proposed, matchingDisplay(proposed).workArea), false);
-      remember();
+      // Em escala fracionária (125%) o Windows arredonda a janela para fora: somar ao getBounds a faz crescer
+      // 1 px por passo e empacar em passos de 1 px. Enquanto ninguém mais mexeu nela, parte do último pedido.
+      const b = win.getBounds(), same = lastMove && ['x', 'y', 'width', 'height'].every(k => b[k] === lastMove.got[k]);
+      const base = same ? lastMove.asked : b;
+      const proposed = { ...base, x: base.x + Math.round(value.dx), y: base.y + Math.round(value.dy) };
+      const asked = geo.clampBounds(proposed, matchingDisplay(proposed).workArea);
+      win.setBounds(asked, false);
+      lastMove = { asked, got: win.getBounds() };
+      remember(true);
       const after = win.getBounds();
       return { x: after.x, y: after.y };
     }
     throw new Error('Ação não autorizada');
   });
-  win.on('move', remember);
+  win.on('move', () => remember());
   win.on('resize', () => { remember(); if (!applying) shape(); });
   win.on('blur', stopResize);
   win.on('closed', () => { stopResize(); win = null; });

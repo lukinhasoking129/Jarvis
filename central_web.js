@@ -164,6 +164,8 @@ function updateOrbLabel() {
   const button=$('compactOrbButton');
   const label=compactMenuOpen?'Fechar menu':ORB_BUSY.has(state.activity.mode)?'Parar':`Falar com ${appearance.name}`;
   if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
+  if(button.title!==label)button.title=label;   // dica ao passar o mouse, a mesma frase do leitor de tela
+  button.dataset.busy=String(!compactMenuOpen && ORB_BUSY.has(state.activity.mode));   // ■ só com o menu fechado
 }
 function setCompactMenu(open,{focus=false}={}) {
   const next=layout==='compact' && Boolean(open);
@@ -1694,7 +1696,7 @@ function checkBubble() {
   const text=plain(last.text).replace(/\s+/g,' ').trim();
   if(text)showBubble(text.length>BUBBLE_MAX_CHARS?`${text.slice(0,BUBBLE_MAX_CHARS-1).trimEnd()}…`:text);
 }
-$('compactBubble').addEventListener('click',()=>hideBubble());
+$('compactBubble').addEventListener('click',()=>{retainedChatScroll.atBottom=true;requestLayout('panel');});   // abre o Painel no fim da conversa
 // ---- Menu do orbe: skills, autoevolução, estudos e especialistas ---------------------
 // Somente exibe estado e envia cliques autenticados; revisão, ativação e aprovação ficam no Tk.
 const HUB_ACTIONS=new Set(['open_skills','open_evolution','open_specialists','study_start','study_stop','skill_new','skill_scan','skill_enable']);

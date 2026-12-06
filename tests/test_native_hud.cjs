@@ -174,3 +174,89 @@ test('Electron host keeps one isolated window, denies navigation/permissions and
   ownerProbe();assert.equal(quitCalled,false);
   ownerDead=true;ownerProbe();assert.equal(quitCalled,true);
 });
+// Electron falso (mesmo desenho de reports/settings_harness/sim_posicao.cjs). round imita o arredondamento
+// do Windows em setBounds; sem ele, a janela fica exatamente onde foi pedida.
+  async function loadHost(workArea, round = b => b) {
+    const app = new EventEmitter();
+    app.whenReady = () => Promise.resolve(); app.commandLine = { hasSwitch: name => name === 'user-data-dir' };
+    app.getAppPath = () => __dirname; app.quit = () => {}; app.setName = () => {}; app.setPath = () => {};
+    app.setAppUserModelId = () => {};
+    let instance, ipc;
+    class Window extends EventEmitter {
+      constructor(o) { super(); instance = this; this.bounds = { x: o.x, y: o.y, width: o.width, height: o.height };
+        this.minimized = false; this.top = false; this.webContents = new EventEmitter();
+        Object.assign(this.webContents, { id: 7, mainFrame: { url: 'http://127.0.0.1:43210/' }, setWindowOpenHandler: () => {},
+          getZoomFactor: () => 1, setZoomFactor: () => {} }); }
+      getBounds() { return { ...this.bounds }; } setBounds(b) { this.bounds = round({ ...b }); } isDestroyed() { return false; }
+      getNativeWindowHandle() { return Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]); }
+      setShape() {} setResizable() {} setMaximizable() {} setSkipTaskbar() {} setAlwaysOnTop(v) { this.top = v; }
+      isAlwaysOnTop() { return this.top; } setMenu() {} show() {} hide() {} focus() {} minimize() {} restore() {}
+      isMinimized() { return this.minimized; } isVisible() { return true; } close() {} loadURL() { return Promise.resolve(); }
+    }
+    const screen = new EventEmitter(); const display = { id: 1, workArea };
+    screen.getPrimaryDisplay = () => display; screen.getDisplayMatching = () => display; screen.getAllDisplays = () => [display];
+    screen.getCursorScreenPoint = () => ({ x: 0, y: 0 });
+    const ses = { on: () => {}, setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {},
+      setDevicePermissionHandler: () => {}, webRequest: { onBeforeRequest: () => {} } };
+    const electron = { app, BrowserWindow: Window, screen, dialog: { showErrorBox: (a, b) => assert.fail(a + ' ' + b) },
+      session: { fromPartition: () => ses }, ipcMain: { handle: (name, fn) => { ipc = fn; } } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../native_hud/main.cjs'), 'utf8'), {
+      require: name => name === 'electron' ? electron : name === './geometry.cjs' ? geo : require(name),
+      __dirname: path.join(__dirname, '../native_hud'), URL,
+      process: { argv: ['runtime', '--jarvis-url=http://127.0.0.1:43210/#token=' + 'a'.repeat(43), '--jarvis-owner-pid=456'],
+        env: {}, versions: { electron: '0', node: process.versions.node }, on: () => {}, platform: 'win32', pid: 99, kill: () => {} },
+      setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {} });
+    await Promise.resolve(); await Promise.resolve();
+    return { instance, ipc, event: { sender: instance.webContents, senderFrame: instance.webContents.mainFrame }, display, screen };
+  }
+test('floating windows keep their own spot per mode', async () => {
+  const { instance, ipc, event, display, screen } = await loadHost({ x: 0, y: 0, width: 1536, height: 824 });
+  const at = () => { const b = instance.getBounds(); return { x: b.x, y: b.y }; };
+  const set = (layout, extra = {}) => { ipc(event, 'setPresentation', { layout, menuOpen: false, ...extra }); return at(); };
+  const drag = (x, y) => { instance.setBounds({ ...instance.getBounds(), x, y }); instance.emit('move', {}); };
+  assert.deepEqual(set('panel'), { x: 1092, y: 240 });
+  drag(300, 150);
+  assert.deepEqual(set('compact'), { x: 608, y: 598 }); // a 1ª vez segue o Painel
+  drag(700, 300);
+  assert.deepEqual(set('panel'), { x: 300, y: 150 });
+  assert.deepEqual(set('compact'), { x: 700, y: 300 });
+  set('central');
+  assert.deepEqual(set('compact'), { x: 700, y: 300 });
+  drag(10, 10);
+  assert.deepEqual(set('compact', { menuOpen: true }), { x: 0, y: 0 });
+  instance.emit('move', {}); // evento move com menu aberto não é movimento do usuário
+  assert.deepEqual(set('compact'), { x: 10, y: 10 });
+  assert.deepEqual(set('compact', { bubble: true }), { x: 0, y: 0 });
+  assert.deepEqual(set('compact'), { x: 10, y: 10 });
+  set('compact', { menuOpen: true });
+  ipc(event, 'moveBy', { dx: 100, dy: 50 });
+  assert.deepEqual(set('compact'), { x: 228, y: 298 });
+  assert.deepEqual(set('panel'), { x: 300, y: 150 });
+  assert.deepEqual(set('compact'), { x: 228, y: 298 });
+  display.workArea = { x: 0, y: 0, width: 1280, height: 720 };
+  screen.emit('display-metrics-changed');
+  const b = instance.getBounds();
+  assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 720, JSON.stringify(b));
+});
+// Windows em 125%, medido no Electron 31 (06/12): o pixel físico arredonda a origem para baixo e o tamanho
+// para cima, e a volta pega a borda de fora. Pedir (493,265) 112x112 devolve (492,264) 113x113.
+const windows125 = b => {
+  const s = 1.25, x0 = Math.floor(b.x * s), y0 = Math.floor(b.y * s);
+  const x1 = x0 + Math.ceil(b.width * s), y1 = y0 + Math.ceil(b.height * s);
+  const x = Math.floor(x0 / s), y = Math.floor(y0 / s);
+  return { x, y, width: Math.ceil(x1 / s) - x, height: Math.ceil(y1 / s) - y };
+};
+test('dragging the orb at 125% neither grows the window nor gets stuck', async () => {
+  assert.deepEqual(windows125({ x: 493, y: 265, width: 112, height: 112 }), { x: 492, y: 264, width: 113, height: 113 });
+  const { instance, ipc, event } = await loadHost({ x: 0, y: 0, width: 1536, height: 824 }, windows125);
+  ipc(event, 'setPresentation', { layout: 'compact', menuOpen: false });
+  const start = instance.getBounds();
+  for (let i = 0; i < 12; i++) ipc(event, 'moveBy', { dx: i % 2 ? 7 : -7, dy: -5 });
+  let b = instance.getBounds();
+  assert.ok(b.width <= start.width + 1 && b.height <= start.height + 1, 'cresceu: ' + JSON.stringify(b));
+  assert.ok(Math.abs(b.x - start.x) <= 1 && Math.abs(b.y - (start.y - 60)) <= 1, 'saiu do lugar: ' + JSON.stringify(b));
+  const before = instance.getBounds();
+  for (let i = 0; i < 10; i++) ipc(event, 'moveBy', { dx: 1, dy: 1 });
+  b = instance.getBounds();
+  assert.ok(Math.abs(b.x - (before.x + 10)) <= 1 && Math.abs(b.y - (before.y + 10)) <= 1, 'empacou: ' + JSON.stringify(b));
+});
