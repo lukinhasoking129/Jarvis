@@ -102,7 +102,9 @@ async def scenario(app, root, server, chrome_dir):
         await page.call('Page.navigate',{'url':server.url})
         diagnostic='window.__centralDiagnostics?.()'
         await page.wait('window.__centralDiagnostics?.().connected && window.__centralDiagnostics?.().meshes>0',root)
-        assert not await page.evaluate('window.__centralDiagnostics().reducedMotion'), 'Normal animation must be the default without saved opt-in'
+        assert await page.evaluate('window.__centralDiagnostics().reducedMotion'), "Windows' reduced motion must be the default without a choice"
+        await page.evaluate("document.getElementById('motionButton').click()")
+        await page.wait('!window.__centralDiagnostics().reducedMotion',root)
         await page.wait('window.__centralDiagnostics().renderedFrames>2',root)
         empty=await page.evaluate(diagnostic)
         assert empty['nodes']==0 and empty['visibleNodes']==0 and empty['points']==0, empty

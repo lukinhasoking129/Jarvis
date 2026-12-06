@@ -187,11 +187,11 @@ function setCompactMenu(open,{focus=false}={}) {
 let queuedSubmission=null, focusSequence=null;
 const isUserRole=role=>['user','você','voce','lucas','usuário','usuario'].includes(plain(role).toLocaleLowerCase('pt-BR'));
 let typingUntil = 0, typingPulseAt = 0, draftTimer, pollTimer, requestController;
-// Motion is an explicit, device-local Jarvis choice. Windows' system hint does
-// not silently freeze this visualizer; only a saved user opt-in reduces motion.
+// Without a choice, follow Windows' reduced-motion setting. The app's Electron
+// partition is not persisted, so the button choice lasts until Jarvis closes.
 const MOTION_KEY='jarvis.central.motion';
 const systemReducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let reduced=false, motionPreference='default', motionSaved=true;
+let reduced=systemReducedMotion, motionPreference='default', motionSaved=true;
 try { const saved=localStorage.getItem(MOTION_KEY); if(saved==='reduced' || saved==='normal'){reduced=saved==='reduced';motionPreference=saved;} } catch { motionSaved=false; }
 let token = '';
 try {
@@ -1887,7 +1887,7 @@ function updateMotionControl() {
   document.documentElement.dataset.motion=reduced?'reduced':'normal';
   ui.motionButton.setAttribute('aria-pressed',String(reduced));
   ui.motionButton.textContent=reduced?'Movimento reduzido':'Animação ativa';
-  ui.motionButton.title=reduced?'Ativar animação contínua':'Reduzir movimento (preferência salva neste navegador)';
+  ui.motionButton.title=reduced?'Ativar animação contínua':'Reduzir movimento (vale até fechar o Jarvis)';
   ui.motionButton.setAttribute('aria-label',`${ui.motionButton.textContent}. ${reduced?'Ativar animação':'Reduzir movimento'}`);
   $('motionMenu').setAttribute('aria-pressed',String(reduced));$('motionMenu').textContent=reduced?'Ativar animação':'Reduzir movimento';
 }
@@ -1896,7 +1896,7 @@ function toggleMotion() {
   reduced=!reduced;motionPreference=reduced?'reduced':'normal';
   try { localStorage.setItem(MOTION_KEY,motionPreference);motionSaved=true; } catch { motionSaved=false; }
   updateMotionControl();
-  notice(`${reduced?'Movimento reduzido':'Animação ativa'} · ${motionSaved?'preferência salva neste navegador.':'armazenamento indisponível; escolha válida nesta página.'}`);
+  notice(`${reduced?'Movimento reduzido':'Animação ativa'} · ${motionSaved?'vale até fechar o Jarvis.':'armazenamento indisponível; escolha válida nesta página.'}`);
 }
 ui.motionButton.addEventListener('click',toggleMotion);$('motionMenu').addEventListener('click',toggleMotion);
 document.addEventListener('keydown',event=>{
