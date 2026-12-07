@@ -133,7 +133,7 @@ OPTIONS: tuple = (
     Option("language", "voz", "text", "Idioma do reconhecimento",
            "audio.json", "proxima_conversa", max_length=16, needs_stop=True),
     Option("tts_backend", "voz", "choice", "Motor de voz",
-           "audio.json", "proxima_conversa", choices=("piper", "voicestudio"), needs_stop=True),
+           "audio.json", "proxima_conversa", choices=("piper", "antonio", "voicestudio"), needs_stop=True),
     Option("speak_enabled", "voz", "bool", "Ler as respostas em voz alta",
            "audio.json", "agora"),
     Option("voice_volume", "voz", "number", "Volume da voz",
@@ -153,6 +153,9 @@ OPTIONS: tuple = (
            "audio.json", "agora", handler="app", attr="panel_on_top"),
     Option("compact_on_top", "sistema", "bool", "Manter o Compacto acima das outras janelas",
            "audio.json", "agora", handler="app", attr="compact_on_top"),
+    Option("motion", "aparencia", "choice", "Movimento da Central",
+           "audio.json", "agora", handler="app", attr="motion_preference",
+           choices=("sistema", "reduzido", "normal")),
     Option("startup_enabled", "sistema", "bool", "Iniciar junto com o Windows",
            "startup", "agora", handler="startup"),
     # Lote E (3e): atalhos criados pelo programa; desligar remove só o atalho que ele criou.

@@ -309,10 +309,11 @@ class SelectedOutputAppTests(unittest.TestCase):
 
     def test_selected_output_identity_cancel_event_and_actual_start_guard_order(self):
         receipt = {"identity": self.app.output_preference, "cancelled": False}
-        def play(wav, preference, stop, *, on_started=None, on_level=None):
+        def play(wav, preference, stop, *, on_started=None, on_level=None, gain=None):
             self.assertIs(wav, self.wav)
             self.assertIs(preference, self.app.output_preference)
             self.assertIs(stop, self.stop)
+            self.assertEqual(gain, 1.0)  # no voice_volume set: the app default reaches the driver
             self.assertFalse(self.policy.playback_active)
             self.assertEqual(self.policy.filter_transcript(TEXT, captured_at=100), TEXT)
             self.assertTrue(callable(on_started))
@@ -338,7 +339,7 @@ class SelectedOutputAppTests(unittest.TestCase):
 
     def test_error_after_actual_start_finishes_guard_but_never_retries_or_redirects(self):
         from device_audio import DeviceAudioError
-        def play(wav, preference, stop, *, on_started=None, on_level=None):
+        def play(wav, preference, stop, *, on_started=None, on_level=None, gain=None):
             on_started()
             self.assertTrue(self.policy.playback_active)
             raise DeviceAudioError("Chosen stream write failed")
@@ -350,7 +351,7 @@ class SelectedOutputAppTests(unittest.TestCase):
 
     def test_no_text_chunk_does_not_finish_unrelated_guard_or_guess_whole_response(self):
         token = self.policy.playback_started(TEXT)
-        def play(wav, preference, stop, *, on_started=None, on_level=None):
+        def play(wav, preference, stop, *, on_started=None, on_level=None, gain=None):
             if on_started is not None:
                 on_started()
             return {"cancelled": False}
@@ -404,6 +405,74 @@ class SelectedOutputAppTests(unittest.TestCase):
         output.assert_not_called()
         self.assertFalse(self.policy.playback_active)
         self.assertEqual(self.policy.filter_transcript(TEXT, captured_at=100), TEXT)
+
+
+class TextAndReplaySpeechRouteTests(unittest.TestCase):
+    """Real App (temp store, fake speakers) through the text route and replay; no audio device."""
+    def setUp(self):
+        from tests import test_advanced_app_startup as fixtures
+        self.fixtures = fixtures
+
+    def answer(self, h, text="Resposta sintética para a rota de texto."):
+        app = h.app
+        app.request_cancel = threading.Event()
+        app.request_inflight = True
+        app.events.put(("answer", ("Pergunta sintética", text, 0.25, 0.0, None, 0)))
+        app.poll()
+        return text
+
+    def test_text_route_antonio_speaks_with_app_speaker(self):
+        with self.fixtures.AdvancedAppStartupTests().host(audio={"tts_backend": "antonio"}) as h:
+            h.app.speak_enabled.set(True)
+            text = self.answer(h)
+            h.app.speaker.say.assert_called_once_with(text)
+
+    def test_text_route_piper_speaks_with_text_speech_worker(self):
+        worker = Mock()
+        with self.fixtures.AdvancedAppStartupTests().host(audio={"tts_backend": "piper"}) as h:
+            h.app.speak_enabled.set(True)
+            with patch("voicestudio_host.text_speech", return_value=worker) as route:
+                text = self.answer(h)
+            route.assert_called_once_with(h.app, force=False)
+            worker.say.assert_called_once_with(text)
+            h.app.speaker.say.assert_not_called()
+
+    def test_text_route_voice_error_shows_its_message_without_fallback(self):
+        from voicestudio_host import VoicePreferencesError
+        message = "Nenhuma voz Piper instalada para este idioma. Escolha outra voz em Configurações › Voz e áudio."
+        with self.fixtures.AdvancedAppStartupTests().host(audio={"tts_backend": "piper"}) as h:
+            h.app.speak_enabled.set(True)
+            with patch("voicestudio_host.text_speech", side_effect=VoicePreferencesError(message)):
+                text = self.answer(h)
+            h.app.speaker.say.assert_not_called()
+            self.assertEqual(h.app.speech_status.get(), message)
+            self.assertEqual(h.app.last_answer, text)
+
+    def test_replay_antonio_speaks_with_app_speaker(self):
+        with self.fixtures.AdvancedAppStartupTests().host(audio={"tts_backend": "antonio"}) as h:
+            h.app.last_answer = "Repetição sintética"
+            h.app.replay()
+            h.app.speaker.say.assert_called_once_with("Repetição sintética")
+
+    def test_replay_piper_speaks_with_text_speech_worker(self):
+        worker = Mock()
+        with self.fixtures.AdvancedAppStartupTests().host(audio={"tts_backend": "piper"}) as h:
+            h.app.last_answer = "Repetição sintética"
+            with patch("voicestudio_host.text_speech", return_value=worker) as route:
+                h.app.replay()
+            route.assert_called_once_with(h.app, force=True)
+            worker.say.assert_called_once_with("Repetição sintética")
+            h.app.speaker.say.assert_not_called()
+
+    def test_replay_voice_error_shows_its_message_without_fallback(self):
+        from voicestudio_host import VoicePreferencesError
+        message = "Nenhuma voz Piper instalada para este idioma. Escolha outra voz em Configurações › Voz e áudio."
+        with self.fixtures.AdvancedAppStartupTests().host(audio={"tts_backend": "piper"}) as h:
+            h.app.last_answer = "Repetição sintética"
+            with patch("voicestudio_host.text_speech", side_effect=VoicePreferencesError(message)):
+                h.app.replay()
+            h.app.speaker.say.assert_not_called()
+            self.assertEqual(h.app.speech_status.get(), message)
 
 
 if __name__ == "__main__":

@@ -146,6 +146,39 @@ class UnknownKeyPreservationTests(unittest.TestCase):
         self.assertEqual(saved["piper_voice"], "nova")
 
 
+class BrokenAudioFileTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = Path(self._tmp.name)
+        patcher = mock.patch("assistente.DATA_DIR", self.data_dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.target = self.data_dir / "audio.json"
+        self.broken = self.data_dir / "audio.json.estragado"
+
+    def test_broken_audio_json_is_copied_before_overwrite(self):
+        old_bytes = b'{ isto nao e json'
+        self.target.write_bytes(old_bytes)
+        self.assertTrue(assistente.App.save_audio_preferences(make_app()))
+        self.assertEqual(old_bytes, self.broken.read_bytes())
+        self.assertIsInstance(json.loads(self.target.read_text(encoding="utf-8")), dict)
+
+    def test_valid_or_missing_audio_json_makes_no_broken_copy(self):
+        self.assertTrue(assistente.App.save_audio_preferences(make_app()))
+        self.assertFalse(self.broken.exists())
+        self.target.write_text(json.dumps({"piper_voice": "antiga"}), encoding="utf-8")
+        self.assertTrue(assistente.App.save_audio_preferences(make_app(piper_voice="nova")))
+        self.assertFalse(self.broken.exists())
+
+    def test_failed_copy_returns_false_and_keeps_broken_file(self):
+        old_bytes = b'{ quebrado'
+        self.target.write_bytes(old_bytes)
+        self.broken.mkdir()  # cópia falha: já existe uma pasta com esse nome
+        self.assertIs(assistente.App.save_audio_preferences(make_app()), False)
+        self.assertEqual(old_bytes, self.target.read_bytes())
+
+
 class ConversationModeLabelTests(unittest.TestCase):
     def test_ids_map_to_the_menu_labels_in_order(self):
         self.assertEqual(assistente.CONVERSATION_MODE_IDS, ("economico", "ao_vivo", "local"))

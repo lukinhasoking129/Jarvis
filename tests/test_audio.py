@@ -1,15 +1,21 @@
 import importlib.util
 import io
+import json
+import os
 import queue
 import sys
+import tempfile
 import types
 import unittest
 import wave
 from unittest.mock import MagicMock, patch
 
+import audio
 from audio import (AdaptiveSpeechGate, CaptureJob, Speaker, UtteranceDetector, VoiceInput, input_rate,
                    resolve_device, resample_audio, spoken_text)
 from core import UserError
+
+SPEAKER = {"name": "Alto-falante nomeado", "hostapi": "Windows WASAPI"}
 
 
 class AudioTests(unittest.TestCase):
@@ -172,6 +178,142 @@ class CaptureTests(unittest.TestCase):
                              for kind, (job_id, inner, value) in emitted if kind == "voice_event"))
         self.assertTrue(any(inner == "voice_error"
                             for kind, (job_id, inner, value) in emitted if kind == "voice_event"))
+
+
+class ConnectedSpeechTests(unittest.TestCase):
+    def sd_with(self, *devices):
+        sd = MagicMock()
+        sd.query_hostapis.return_value = [{"name": "WASAPI"}]
+        sd.query_devices.return_value = [
+            {"name": name, "hostapi": 0, "max_input_channels": 1} for name in devices]
+        return sd
+
+    def test_microfone_duplicado_recusado(self):
+        sd = self.sd_with("Headset", "Headset")
+        with self.assertRaises(UserError) as caught:
+            resolve_device(sd, {"name": "Headset", "hostapi": "WASAPI"})
+        self.assertEqual(str(caught.exception),
+                         "Há mais de um microfone com esse nome. Escolha outro em Configurações › Voz e áudio.")
+
+    def test_microfone_sumido_mensagem(self):
+        sd = self.sd_with("Outro")
+        with self.assertRaises(UserError) as caught:
+            resolve_device(sd, {"name": "Headset", "hostapi": "WASAPI"})
+        self.assertEqual(str(caught.exception),
+                         "O microfone escolhido não está conectado. Escolha outro em Configurações › Voz e áudio.")
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("soundfile"),
+                         "Instale numpy e soundfile")
+    def test_mp3_vira_wav(self):
+        import numpy as np
+        import soundfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "voz.mp3")
+            soundfile.write(path, np.sin(np.arange(24000) * 2 * np.pi * 440 / 24000) * .3, 24000, format="MP3")
+            wavs = audio._mp3_to_wavs(path)
+        self.assertEqual(len(wavs), 1)
+        self.assertTrue(wavs[0].startswith(b"RIFF"))
+        with wave.open(io.BytesIO(wavs[0]), "rb") as reader:
+            self.assertEqual((reader.getnchannels(), reader.getsampwidth(), reader.getframerate()), (1, 2, 24000))
+            self.assertGreater(reader.getnframes(), 20000)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("soundfile"),
+                         "Instale numpy e soundfile")
+    def test_mp3_longo_vira_varios_wavs(self):
+        import numpy as np
+        import soundfile
+        from device_audio import _decode_wav
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "longo.mp3")
+            soundfile.write(path, np.sin(np.arange(72000) * 2 * np.pi * 440 / 24000) * .3, 24000, format="MP3")
+            total = soundfile.info(path).frames
+            wavs = audio._mp3_to_wavs(path, max_seconds=1)
+        self.assertIn(len(wavs), (3, 4))
+        frames = 0
+        for wav in wavs:
+            pcm, rate = _decode_wav(wav)
+            self.assertEqual(rate, 24000)
+            self.assertLessEqual(len(pcm), 24000)
+            frames += len(pcm)
+        self.assertEqual(frames, total)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("soundfile"),
+                         "Instale numpy e soundfile")
+    def test_antonio_toca_no_aparelho_e_volume(self):
+        import numpy as np
+        import soundfile
+        payload = json.dumps({"text": "Olá", "output": SPEAKER, "gain": .3}, ensure_ascii=False).encode("utf-8")
+
+        class Communicate:
+            def __init__(self, text, voice, **kwargs):
+                self.text = text
+
+            async def save(self, path):
+                soundfile.write(path, np.sin(np.arange(2400) * 2 * np.pi * 440 / 24000) * .3, 24000, format="MP3")
+
+        edge = types.ModuleType("edge_tts")
+        edge.Communicate = Communicate
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.dict(sys.modules, {"edge_tts": edge}), \
+                patch("sys.stdin", types.SimpleNamespace(buffer=io.BytesIO(payload))), \
+                patch("device_audio.play_wav", return_value={}) as play, \
+                patch("audio.play_mp3", create=True) as mci:
+            code = audio.speech_child(os.path.join(folder, "voz.mp3"))
+        self.assertEqual(code, 0)
+        mci.assert_not_called()
+        self.assertGreaterEqual(play.call_count, 1)
+        for call in play.call_args_list:
+            self.assertTrue(call.args[0].startswith(b"RIFF"))
+            self.assertEqual(call.args[1], SPEAKER)
+            self.assertEqual(call.kwargs["gain"], .3)
+
+    def run_say(self, speaker):
+        """Roda uma fala com Popen falso e devolve o JSON que o filho receberia."""
+        written = []
+
+        class Stdin:
+            def write(self, data):
+                written.append(data)
+
+            def close(self):
+                pass
+
+        class Stdout:
+            def __iter__(self):
+                return iter([])
+
+            def close(self):
+                pass
+
+        class FakeProc:
+            def __init__(self, *args, **kwargs):
+                self.stdin = Stdin()
+                self.stdout = Stdout()
+
+            def poll(self):
+                return 0
+
+            def wait(self):
+                return 0
+
+        events = speaker.events
+        with patch("audio.subprocess.Popen", FakeProc):
+            speaker.say("Olá")
+            while True:
+                kind, _ = events.get(timeout=5)
+                if kind == "speech_done":
+                    break
+        return json.loads(b"".join(written).decode("utf-8"))
+
+    def test_speaker_le_aparelho_e_volume_a_cada_fala(self):
+        speaker = Speaker(queue.Queue(), output=lambda: SPEAKER, gain=lambda: .3)
+        self.assertEqual(self.run_say(speaker), {"text": "Olá", "output": SPEAKER, "gain": .3})
+
+    def test_volume_que_falha_ao_ler_vira_um(self):
+        def broken():
+            raise RuntimeError("volume indisponível")
+        speaker = Speaker(queue.Queue(), gain=broken)
+        self.assertEqual(self.run_say(speaker), {"text": "Olá", "output": None, "gain": 1.0})
 
 
 if __name__ == "__main__":

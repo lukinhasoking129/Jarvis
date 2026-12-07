@@ -78,6 +78,18 @@ def load(path: Path = APPEARANCE_FILE) -> dict:
         return dict(DEFAULT)
 
 
+def _keep_broken_copy(path: Path) -> None:
+    """Se o arquivo atual não for JSON válido, guarda uma cópia .estragado antes de regravar."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return
+    try:
+        json.loads(raw.decode('utf-8'))
+    except ValueError:
+        path.with_name(path.name + '.estragado').write_bytes(raw)
+
+
 def save(data: dict, path: Path = APPEARANCE_FILE) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,6 +99,7 @@ def save(data: dict, path: Path = APPEARANCE_FILE) -> None:
             json.dump(normalize(data), stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
+        _keep_broken_copy(path)  # se a cópia falhar, o OSError sobe e o arquivo estragado não é trocado
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -142,7 +155,7 @@ def apply(app, command: dict) -> bool:
     try:
         save(merged)
     except OSError:
-        pass  # a sessão atual continua com o valor novo
+        _notify(app, 'Não consegui gravar a aparência em disco; ela vale só até fechar o Jarvis.')
     hook = getattr(app, 'apply_appearance', None)
     if callable(hook):
         try:

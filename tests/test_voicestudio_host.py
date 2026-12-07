@@ -1,8 +1,12 @@
 """Actual App/Tk configuration and captured runtime; no models, server or audio."""
 import copy
 import json
+import queue
+import tempfile
 import threading
+import types
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tests import test_advanced_app_startup as fixtures
@@ -173,6 +177,116 @@ class VoiceStudioHostTests(unittest.TestCase):
         voice.tts_config.return_value = {"model_path": "local-fixture.onnx"}
         self.assertEqual(host_api.pipeline_selection(app, voice),
                          ("tts:piper", {"model_path": "local-fixture.onnx"}))
+
+
+class Var:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+
+class TextSpeechRouteTests(unittest.TestCase):
+    """Text route choice with a plain app. Piper and playback never run; the voice is a fake file."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.voices = Path(tmp.name)
+        (self.voices / "pt_BR-faber-medium.onnx").write_bytes(b"synthetic")
+        (self.voices / "pt_BR-faber-medium.onnx.json").write_text(
+            json.dumps({"language": {"code": "pt_BR"}, "audio": {"sample_rate": 22050}}), encoding="utf-8")
+        patcher = patch.object(host_api, "PIPER_DIR", self.voices)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def app(self, **overrides):
+        state = dict(events=queue.Queue(), speak_enabled=Var(True), language_preference="pt-BR",
+                     piper_voice="", output_preference=None, voice_volume=1.0, _central_signals=None,
+                     tts_backend="piper", tts_config_error="", voicestudio_config=dict(CONFIG))
+        state.update(overrides)
+        return types.SimpleNamespace(**state)
+
+    def test_piper_route_builds_one_local_worker_with_voice_and_live_volume(self):
+        output = {"name": "Alto-falante X", "hostapi": "MME"}
+        app = self.app(output_preference=output)
+        worker = host_api.text_speech(app)
+        self.assertIs(app._selected_speech, worker)
+        self.assertEqual(worker.engine, "piper")
+        self.assertEqual(worker.config, {"voice": "pt_BR-faber-medium", "model_dir": str(self.voices),
+                                         "sample_rate": 22050, "timeout_seconds": 600})
+        self.assertEqual(worker.output_preference, output)
+        app.voice_volume = 0.4
+        self.assertEqual(worker._gain(), 0.4)
+        self.assertIs(host_api.text_speech(app), worker)
+
+    def test_antonio_and_silent_piper_return_no_worker(self):
+        app = self.app(tts_backend="antonio")
+        self.assertIsNone(host_api.text_speech(app, force=True))
+        self.assertFalse(hasattr(app, "_selected_speech"))
+        self.assertIsNone(host_api.text_speech(self.app(speak_enabled=Var(False))))
+
+    def test_force_speaks_even_when_reading_is_off(self):
+        self.assertIsNotNone(host_api.text_speech(self.app(speak_enabled=Var(False)), force=True))
+
+    def test_no_installed_voice_refuses_and_never_uses_antonio(self):
+        (self.voices / "pt_BR-faber-medium.onnx.json").unlink()
+        with self.assertRaises(host_api.VoicePreferencesError) as ctx:
+            host_api.text_speech(self.app(), force=True)
+        self.assertEqual(str(ctx.exception), "Nenhuma voz Piper instalada para este idioma. Escolha outra voz em Configurações › Voz e áudio.")
+
+    def test_config_error_is_raised_for_piper_route(self):
+        with self.assertRaises(host_api.VoicePreferencesError):
+            host_api.text_speech(self.app(tts_config_error="Configuração de voz inválida."), force=True)
+
+    def test_voicestudio_text_route_still_uses_its_own_worker(self):
+        worker = host_api.text_speech(self.app(tts_backend="voicestudio"), force=True)
+        self.assertEqual(worker.engine, "voicestudio")
+
+    def test_live_remote_speech_stays_none_for_local_engines(self):
+        for backend in ("piper", "antonio"):
+            with self.subTest(backend=backend):
+                self.assertIsNone(host_api.remote_speech(self.app(tts_backend=backend), force=True))
+
+    def test_trocar_voz_piper_refaz_tocador(self):
+        (self.voices / "pt_BR-edu-medium.onnx").write_bytes(b"synthetic")
+        (self.voices / "pt_BR-edu-medium.onnx.json").write_text(
+            json.dumps({"language": {"code": "pt_BR"}, "audio": {"sample_rate": 22050}}), encoding="utf-8")
+        app = self.app(piper_voice="pt_BR-faber-medium")
+        first = host_api.text_speech(app)
+        self.assertIs(host_api.text_speech(app), first)
+        app.piper_voice = "pt_BR-edu-medium"
+        second = host_api.text_speech(app)
+        self.assertIsNot(second, first)
+        self.assertTrue(first._closed)
+        self.assertEqual(second.config["voice"], "pt_BR-edu-medium")
+        self.assertIs(host_api.text_speech(app), second)
+
+    def test_switching_engine_closes_the_old_worker(self):
+        app = self.app(tts_backend="voicestudio")
+        old = host_api.remote_speech(app, force=True)
+        app.tts_backend = "piper"
+        new = host_api.text_speech(app, force=True)
+        self.assertIsNot(new, old)
+        self.assertTrue(old._closed)
+        app.tts_backend = "voicestudio"
+        again = host_api.remote_speech(app, force=True)
+        self.assertEqual(again.engine, "voicestudio")
+        self.assertTrue(new._closed)
+
+    def test_antonio_is_a_saved_engine_choice_like_piper(self):
+        app = self.app()
+        host_api.load(app, {"tts_backend": "antonio"})
+        self.assertEqual(app.tts_backend, "antonio")
+        self.assertEqual(app.tts_config_error, "")
+        app._tts_owner = threading.get_ident()
+        app.save_audio_preferences = lambda: True
+        self.assertIs(host_api.apply(app, "antonio", dict(host_api.DEFAULT_CONFIG)), True)
+        self.assertEqual(app.tts_backend, "antonio")
+        with self.assertRaises(host_api.VoicePreferencesError) as ctx:
+            host_api.apply(app, "nuvem", {})
+        self.assertEqual(str(ctx.exception), "Selecione Piper, Antônio ou VoiceStudio / OmniVoice.")
 
 
 if __name__ == "__main__":

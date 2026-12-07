@@ -9,7 +9,6 @@ from pathlib import Path
 
 DEFAULT_LABEL = "Padrão atual do Windows / PortAudio"
 AUTO_VOICE_LABEL = "Automática pelo idioma"
-ECONOMIC_VOICE = "Antônio"  # voz fixa do modo Econômico: audio.VOICE = "pt-BR-AntonioNeural"
 PIPER_DIR = Path(__file__).parent / "piper_models"
 SAVE_MSG = "Não consegui salvar. Confira a pasta de dados e tente de novo."
 ACTIVE_MSG = "Encerre a conversa antes de testar o áudio."
@@ -102,6 +101,9 @@ def _device_set(app, value, attr, key):
         identity = dict(found[0]["identity"])
     _BEFORE[attr] = getattr(app, attr, None)
     setattr(app, attr, identity)
+    if attr == "output_preference":  # o tocador guardado ainda leva o alto-falante antigo
+        import voicestudio_host
+        voicestudio_host.stop_remote(app, close=True)
 
 
 def _language_set(app, value):
@@ -239,6 +241,5 @@ def snapshot(app):
         },
         "piper_voices": voices,
         "languages": [dict(language) for language in LANGUAGES],
-        "economic_voice": ECONOMIC_VOICE,
         "mic_level": cache["mic_level"],
     }

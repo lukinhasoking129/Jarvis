@@ -234,7 +234,7 @@ def audio_devices_dialog(app):
     volume_var.trace_add("write", on_volume_change)
     
     # Voice selection with preview
-    ttk.Label(frame, text="Voz Piper (local, offline)").pack(anchor="w", pady=(16, 4))
+    ttk.Label(frame, text="Voz Piper (no computador)").pack(anchor="w", pady=(16, 4))
     voice_frame = ttk.Frame(frame)
     voice_frame.pack(fill="x", pady=4)
     voice_box = ttk.Combobox(voice_frame, textvariable=voice_var, state="disabled", width=40)

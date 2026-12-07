@@ -610,5 +610,68 @@ class SelectedSpeechTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(speech._wake)
 
 
+class PiperEngineTests(unittest.TestCase):
+    """engine='piper' with a fake provider and a fake player: no voice, audio or model."""
+    CONFIG = {"voice": "pt_BR-faber-medium", "model_dir": "unused", "sample_rate": 22050,
+              "timeout_seconds": 5}
+
+    def make(self, calls, output=None, gain=None):
+        class FakePiper:
+            def __init__(self, config):
+                calls["config"] = config
+
+            async def stream(self, source):
+                async for text in source:
+                    calls["texts"].append(text)
+                    yield b"synthetic-wav"
+
+            async def shutdown(self):
+                calls["shutdown"] = True
+
+        def player(wav, output_preference, stop_event, on_started=None, on_level=None, gain=None):
+            calls["played"].append((wav, output_preference, gain))
+            if on_started is not None:
+                on_started()
+            return {}
+
+        self.events = queue.Queue()
+        return SelectedSpeech(self.events, self.CONFIG, output, provider_factory=FakePiper,
+                              player=player, gain=gain, engine="piper")
+
+    def wait_done(self, token):
+        statuses = []
+        while True:
+            _, (_, emitted, kind, value) = self.events.get(timeout=5)
+            if kind == "speech_status":
+                statuses.append(value)
+            if kind == "speech_done" and emitted == token:
+                return statuses, value
+
+    def test_piper_plays_on_chosen_output_with_volume_and_piper_wording(self):
+        calls = {"texts": [], "played": []}
+        output = {"name": "Alto-falante X", "hostapi": "MME"}
+        speech = self.make(calls, output, gain=lambda: 0.3)
+        try:
+            token = speech.say("Olá, tudo bem?")
+            statuses, done = self.wait_done(token)
+        finally:
+            speech.close()
+        self.assertEqual(done, (token, True))
+        self.assertTrue(calls["texts"])
+        self.assertEqual(calls["played"][0][1:], (output, 0.3))
+        self.assertTrue(any("Piper" in text for text in statuses))
+        for text in statuses:
+            self.assertNotIn("VoiceStudio", text)
+            self.assertNotIn("OmniVoice", text)
+            self.assertNotIn("servidor", text)
+
+    def test_piper_needs_only_a_sane_timeout_and_no_profile(self):
+        for bad in (0, 601, "120", True):
+            with self.subTest(timeout=bad):
+                with self.assertRaises(ValueError):
+                    SelectedSpeech(queue.Queue(), dict(self.CONFIG, timeout_seconds=bad), engine="piper")
+        SelectedSpeech(queue.Queue(), dict(self.CONFIG, timeout_seconds=1), engine="piper").close()
+
+
 if __name__ == "__main__":
     unittest.main()

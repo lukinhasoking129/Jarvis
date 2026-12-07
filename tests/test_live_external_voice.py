@@ -148,6 +148,32 @@ class ExternalVoiceTests(unittest.TestCase):
         self.assertTrue(any(value[1] == "external_speech" and value[2]["status"] == "error"
                             for kind, value in self.events.queue))
 
+    def test_unspoken_turn_is_flagged_before_turn(self):
+        cases = (
+            # A server interruption clears the text, so only a cancelled turn keeps text to flag.
+            ("cancelado", [message("Parcial"), message(complete=True, tool_call_cancellation=object())]),
+            ("longo", [message("a" * (MAX_LIVE_OUTPUT_CHARS + 200), complete=True)]),
+        )
+        for name, messages in cases:
+            with self.subTest(name):
+                self.events.queue.clear()
+                self.job = LiveJob(13, external_speech=Speech())
+                self.speech = self.job.external_speech
+                self.live.job = self.job
+                self.receive(messages)
+                self.assertEqual(self.speech.texts, [])
+                kinds = self.kinds()
+                self.assertIn("turn", kinds)
+                self.assertEqual(kinds[kinds.index("turn") - 1], "turn_unspoken")
+
+    def test_spoken_turn_has_no_unspoken_flag(self):
+        async def after():
+            await self.wait_event(self.speech.called)
+        self.receive([message("Resposta completa.", complete=True)], after)
+        self.assertEqual(self.speech.texts, ["Resposta completa."])
+        self.assertIn("turn", self.kinds())
+        self.assertNotIn("turn_unspoken", self.kinds())
+
     def test_partial_transcript_at_disconnect_is_never_submitted(self):
         self.receive([message("Resposta incompleta")])
         self.assertEqual(self.speech.texts, [])

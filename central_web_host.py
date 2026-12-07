@@ -143,10 +143,20 @@ def _on_top(app, name):
         return True
 
 
+def _motion(app):
+    """Movimento da Central; ausência, erro ou valor estranho vale 'sistema'."""
+    try:
+        value = app.motion_preference.get()
+    except Exception:
+        return 'sistema'
+    return value if value in ('sistema', 'reduzido', 'normal') else 'sistema'
+
+
 def _hud_block(app):
     """Bloco 'hud' do snapshot: o que a janela web deve manter acima das outras."""
     return {'panel_on_top': _on_top(app, 'panel_on_top'),
-            'compact_on_top': _on_top(app, 'compact_on_top')}
+            'compact_on_top': _on_top(app, 'compact_on_top'),
+            'motion': _motion(app)}
 
 
 def _clip(value, byte_limit):
@@ -191,11 +201,13 @@ def _wake_state(app):
 def _will_speak(app):
     """Sinal 'falada' de uma resposta do assistente.
 
-    A rota de texto fala logo depois do append (assistente.py:2722-2745), então o sinal
-    segue speak_enabled. A voz ao vivo e o pipeline local sempre falam. Qualquer erro
-    ou atributo ausente conta como não falada.
+    A rota de texto fala logo depois do append, então o sinal segue speak_enabled. A voz
+    ao vivo e o pipeline local falam, exceto quando a voz externa avisa (turn_unspoken)
+    que não vai falar o turno. Qualquer erro ou atributo ausente conta como não falada.
     """
     try:
+        if getattr(app, '_live_turn_unspoken', False) is True:
+            return False
         if getattr(app, 'live_active', False) is True:
             return True
         if getattr(app, '_pipeline_running', False) is True:

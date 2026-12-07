@@ -1,11 +1,13 @@
 import asyncio
+from contextlib import nullcontext
 import queue
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from actions import ACTION_DECLARATIONS
 from core import LIVE_LOCATION, Ledger
+from device_audio import DeviceAudioError
 from live_audio import (LIVE_OPEN_TIMEOUT_SECONDS, LiveConversation, LiveJob,
                         LiveNoiseGate, PcmPlaybackBuffer, describe_live_error,
                         live_system)
@@ -586,6 +588,94 @@ class ReceiveTests(unittest.TestCase):
         plan = next(value[2] for kind, value in events.queue
                     if kind == "live_event" and value[1] == "plan")
         self.assertEqual(len(plan["passos"]), 2)
+
+
+class LiveOutputDeviceTests(unittest.TestCase):
+    """Alto-falante e volume escolhidos no ao vivo, com sounddevice falso."""
+    PREF = {"name": "Fone X", "hostapi": "MME"}
+
+    def setUp(self):
+        self.events = queue.Queue()
+        self.ledger = SimpleNamespace(reserve=Mock(return_value="reservation"), release=Mock())
+        self.live = LiveConversation(self.events, self.ledger)
+
+    def fake_sd(self):
+        return SimpleNamespace(InputStream=Mock(return_value=nullcontext()),
+                               OutputStream=Mock(return_value=nullcontext()),
+                               check_output_settings=Mock())
+
+    def errors(self):
+        return [item[1][2] for item in self.events.queue if item[1][1] == "error"]
+
+    def run_work(self, job, fake_sd, *, output_preference=None, gain=None, resolve=None, on_run=None):
+        # Importa numpy antes do patch.dict, como em test_live_external_voice.py.
+        import numpy  # noqa: F401
+        connection = SimpleNamespace(mode="vertex", validate=Mock(), load_auth=Mock())
+
+        async def run(*args):
+            if on_run is not None:
+                on_run()
+            job.stop.set()
+
+        self.live.job = job
+        self.live._run = run
+        with patch.dict("sys.modules", {"sounddevice": fake_sd,
+                                        "google": SimpleNamespace(genai=SimpleNamespace(types=object())),
+                                        "google.genai": SimpleNamespace(types=object())}), \
+             patch("live_audio.resolve_device", return_value=0), \
+             patch("live_audio.input_rate", return_value=16000), \
+             patch("device_audio.resolve_device", resolve or Mock(return_value=3)):
+            self.live._work(job, connection, None, "Gacrux", .9, False, False, False,
+                            output_preference=output_preference, gain=gain)
+
+    def volume_played(self, gain, samples=(1000, -2000)):
+        import numpy as np
+        job = LiveJob(34)
+        job.playback.append(np.array(samples, dtype="<i2").tobytes())
+        fake_sd = self.fake_sd()
+        played = []
+
+        def on_run():
+            outdata = np.zeros((len(samples), 1), dtype="int16")
+            fake_sd.OutputStream.call_args.kwargs["callback"](outdata, len(samples), None, None)
+            played.append(outdata[:, 0].tolist())
+
+        self.run_work(job, fake_sd, gain=gain, on_run=on_run)
+        return played[0]
+
+    def test_saida_usa_alto_falante_escolhido(self):
+        fake_sd = self.fake_sd()
+        resolve = Mock(return_value=3)
+        self.run_work(LiveJob(31), fake_sd, output_preference=self.PREF, resolve=resolve)
+        resolve.assert_called_once_with(self.PREF, "output", sd=fake_sd)
+        self.assertEqual(fake_sd.check_output_settings.call_args.kwargs["device"], 3)
+        self.assertEqual(fake_sd.OutputStream.call_args.kwargs["device"], 3)
+
+    def test_sem_escolha_usa_padrao(self):
+        fake_sd = self.fake_sd()
+        resolve = Mock(return_value=3)
+        self.run_work(LiveJob(32), fake_sd, output_preference=None, resolve=resolve)
+        resolve.assert_not_called()
+        self.assertIsNone(fake_sd.check_output_settings.call_args.kwargs["device"])
+        self.assertIsNone(fake_sd.OutputStream.call_args.kwargs["device"])
+
+    def test_alto_falante_sumido_avisa(self):
+        fake_sd = self.fake_sd()
+        resolve = Mock(side_effect=DeviceAudioError("sumiu"))
+        self.run_work(LiveJob(33), fake_sd, output_preference=self.PREF, resolve=resolve)
+        self.assertEqual(self.errors(), [
+            "O alto-falante escolhido não está conectado. Escolha outro em Configurações › Voz e áudio."])
+        fake_sd.check_output_settings.assert_not_called()
+        fake_sd.OutputStream.assert_not_called()
+
+    def test_volume_reduz_amostras(self):
+        self.assertEqual(self.volume_played(Mock(return_value=0.5)), [500, -1000])
+
+    def test_volume_quebrado_nao_corta_som(self):
+        for gain in (Mock(side_effect=RuntimeError("volume")), Mock(return_value="alto"),
+                     Mock(return_value=float("nan"))):
+            with self.subTest(gain=gain):
+                self.assertEqual(self.volume_played(gain), [1000, -2000])
 
 
 if __name__ == "__main__":

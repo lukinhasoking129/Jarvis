@@ -44,7 +44,7 @@ def make_app(**overrides):
         local_actions_enabled=Var(True), action_confirmations_enabled=Var(True),
         wake_word_enabled=Var(False), memory_enabled=Var(True), semantic_ui_enabled=Var(False),
         resident_enabled=Var(False), local_wake_enabled=Var(False), always_on_top=Var(False),
-        panel_on_top=Var(True), compact_on_top=Var(True),
+        panel_on_top=Var(True), compact_on_top=Var(True), motion_preference=Var("sistema"),
         compact_mode=Var(False), vision_scope=Var("main"), private_windows=Var(""),
         autonomous_mode=Var(False), notifications_enabled=Var(True),
         busy=False,
@@ -58,7 +58,7 @@ def make_app(**overrides):
 
 HANDLERS_NAO_VAZIOS = {
     "actions_enabled", "always_on_top", "autonomous_mode", "compact_on_top",
-    "confirmations_enabled", "local_wake_enabled", "memory_enabled", "notifications_enabled",
+    "confirmations_enabled", "local_wake_enabled", "memory_enabled", "motion", "notifications_enabled",
     "panel_on_top", "private_windows", "resident_enabled", "screen_enabled",
     "semantic_enabled", "silence_seconds", "startup_enabled", "vision_scope",
     "wake_word_enabled", "web_research_enabled",
@@ -78,7 +78,7 @@ TEXTO_LOCAL_WAKE = ("Ligar a ativação pela voz? O microfone fica ouvindo o tem
 
 class CoherenceTests(unittest.TestCase):
     def test_counts(self):
-        self.assertEqual(len(s.OPTIONS), 30)
+        self.assertEqual(len(s.OPTIONS), 31)
         self.assertEqual(len(s.GROUPS), 6)
         self.assertEqual(len(s.ACTIONS), 20)
 
@@ -101,7 +101,7 @@ class CoherenceTests(unittest.TestCase):
     def test_handlers_filled_are_exactly_the_expected_eighteen(self):
         com_handler = {o.key for o in s.OPTIONS if o.handler}
         self.assertEqual(com_handler, HANDLERS_NAO_VAZIOS)
-        self.assertEqual(len(com_handler), 18)
+        self.assertEqual(len(com_handler), 19)
 
     def test_shortcut_options(self):
         for chave in ("desktop_shortcut", "start_menu_shortcut"):
@@ -109,6 +109,17 @@ class CoherenceTests(unittest.TestCase):
                 o = s.option(chave)
                 self.assertEqual((o.section, o.kind, o.store, o.applies, o.handler),
                                  ("sistema", "bool", "atalhos", "agora", ""))
+
+    def test_motion_option(self):
+        o = s.option("motion")
+        self.assertIsNotNone(o)
+        self.assertEqual(o.section, "aparencia")
+        self.assertEqual(o.kind, "choice")
+        self.assertEqual(o.choices, ("sistema", "reduzido", "normal"))
+        self.assertEqual(o.store, "audio.json")
+        self.assertEqual(o.applies, "agora")
+        self.assertEqual(o.handler, "app")
+        self.assertEqual(o.attr, "motion_preference")
 
     def test_panel_and_compact_on_top_options(self):
         for chave in ("panel_on_top", "compact_on_top"):
@@ -284,6 +295,13 @@ class CheckValueTests(unittest.TestCase):
             with self.subTest(value=ruim):
                 with self.assertRaises(ValueError):
                     s.check_value(microfone, ruim)
+
+    def test_tts_backend_accepts_antonio_and_rejects_unknown_engine(self):
+        opcao = s.option("tts_backend")
+        for valor in ("piper", "antonio", "voicestudio"):
+            self.assertEqual(s.check_value(opcao, valor), valor)
+        with self.assertRaises(ValueError):
+            s.check_value(opcao, "nuvem")
 
     def test_choice_rejects_value_outside_list(self):
         opcao = s.option("vision_scope")
