@@ -5,6 +5,7 @@ e nunca entra em mensagem, log ou repr. Sem protetor disponível, nada é gravad
 """
 import json
 import os
+import time
 from pathlib import Path
 
 FILE_NAME = "chave_api.dpapi"
@@ -21,19 +22,30 @@ def _protector(protector):
     return WindowsDPAPI()
 
 
-def _read_keys(path, protector):
-    """{modo: chave}. Vazio se não há arquivo, se ele estiver corrompido ou se o DPAPI falhar."""
-    try:
-        blob = path.read_bytes()
-        if not blob or len(blob) > MAX_BYTES:
-            return {}
-        data = json.loads(_protector(protector).unprotect(blob).decode("utf-8"))
-        if not isinstance(data, dict) or data.get("version") != VERSION or not isinstance(data.get("keys"), dict):
-            return {}
-        return {modo: chave for modo, chave in data["keys"].items()
-                if isinstance(modo, str) and isinstance(chave, str)}
-    except Exception:
-        return {}
+def _parse(blob, protector):
+    data = json.loads(_protector(protector).unprotect(blob).decode("utf-8"))
+    if not isinstance(data, dict) or data.get("version") != VERSION or not isinstance(data.get("keys"), dict):
+        raise ValueError("formato desconhecido")
+    return {modo: chave for modo, chave in data["keys"].items()
+            if isinstance(modo, str) and isinstance(chave, str)}
+
+
+def _read_state(path, protector):
+    """(chaves, ilegivel). Sem arquivo ou arquivo vazio não é ilegível. Qualquer outra falha tenta de novo uma vez."""
+    for tentativa in (1, 2):
+        try:
+            blob = path.read_bytes()
+            if not blob:
+                return {}, False
+            if len(blob) > MAX_BYTES:
+                raise ValueError("arquivo grande demais")
+            return _parse(blob, protector), False
+        except FileNotFoundError:
+            return {}, False
+        except Exception:
+            if tentativa == 1:
+                time.sleep(0.2)
+    return {}, True
 
 
 def _seal(keys, protector):
@@ -55,21 +67,38 @@ def _write(path, blob):
 
 
 def load(data_dir, mode, *, protector=None):
-    """Chave salva para este modo, ou "". Nunca levanta erro."""
-    return _read_keys(Path(data_dir) / FILE_NAME, protector).get(mode, "")
+    """Chave salva para este modo, ou "" se não houver ou o arquivo não abrir. Nunca levanta erro."""
+    return _read_state(Path(data_dir) / FILE_NAME, protector)[0].get(mode, "")
 
 
 def save(data_dir, mode, key, *, protector=None):
+    """Grava a chave deste modo. Devolve um aviso ("" se não houver nada a avisar).
+
+    Se o arquivo antigo não abrir, ele é guardado como .ilegivel antes de gravar, para não perder as outras chaves.
+    """
     path = Path(data_dir) / FILE_NAME
-    keys = _read_keys(path, protector)
-    keys[mode] = key
-    _write(path, _seal(keys, protector))
+    keys, ilegivel = _read_state(path, protector)
+    if not ilegivel:
+        keys[mode] = key
+        _write(path, _seal(keys, protector))
+        return ""
+    blob = _seal({mode: key}, protector)
+    guardado = path.with_name(FILE_NAME + ".ilegivel")
+    try:
+        os.replace(path, guardado)
+    except OSError:
+        raise OSError("Não consegui guardar o arquivo antigo de chaves; nada foi gravado.") from None
+    _write(path, blob)
+    return ("As outras chaves salvas não puderam ser abertas; o arquivo antigo ficou guardado "
+            "como chave_api.dpapi.ilegivel.")
 
 
 def delete(data_dir, mode, *, protector=None):
     """Tira só a chave deste modo; apaga o arquivo se não sobrar nenhuma. True se algo foi apagado."""
     path = Path(data_dir) / FILE_NAME
-    keys = _read_keys(path, protector)
+    keys, ilegivel = _read_state(path, protector)
+    if ilegivel:
+        raise OSError("Não consegui abrir as chaves salvas agora; nada foi apagado. Tente de novo.")
     removeu = keys.pop(mode, None) is not None
     if keys:
         if removeu:

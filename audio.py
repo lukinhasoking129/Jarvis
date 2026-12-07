@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import ctypes
+import json
 import math
 import io
 import queue
@@ -19,6 +19,7 @@ import threading
 import time
 
 import appearance
+import device_audio
 from core import UserError
 
 VOICE = "pt-BR-AntonioNeural"
@@ -32,10 +33,20 @@ def spoken_text(text):
     return re.sub(r"\s+", " ", text.replace("**", "").replace("`", "")).strip()[:7000]
 
 
+def _gain_value(getter):
+    # Erro ao ler o volume nunca corta a fala: vale 1,0.
+    try:
+        return getter() if getter else 1.0
+    except Exception:
+        return 1.0
+
+
 class Speaker:
     """Processo separado permite interromper download e reprodução imediatamente."""
-    def __init__(self, events):
+    def __init__(self, events, output=None, gain=None):
         self.events = events
+        self.output = output
+        self.gain = gain
         self.lock = threading.Lock()
         self.proc = None
         self.generation = 0
@@ -69,6 +80,9 @@ class Speaker:
         if not text:
             done(True)
             return generation
+        output = self.output() if self.output else None
+        request = json.dumps({"text": text, "output": output, "gain": _gain_value(self.gain)},
+                             ensure_ascii=False).encode("utf-8")
 
         def work():
             if os.name != "nt":
@@ -89,7 +103,7 @@ class Speaker:
                         self.proc = proc
                     emit("Preparando voz Antônio pela internet…")
                     try:
-                        proc.stdin.write(text.encode("utf-8"))
+                        proc.stdin.write(request)
                         proc.stdin.close()
                         for line in proc.stdout:
                             if line.strip() == b"playing":
@@ -106,7 +120,8 @@ class Speaker:
                     elif code == 2:
                         emit(f"Instale a voz executando 1_INSTALAR.bat e reabra {appearance.assistant_name()}.")
                     elif code == 4:
-                        emit("Falha na saída de áudio do Windows. Confira o alto-falante padrão.")
+                        emit("Falha no alto-falante escolhido. Confira em Configurações › Voz e áudio." if output
+                             else "Falha na saída de áudio do Windows. Confira o alto-falante padrão.")
                     else:
                         emit("Voz online indisponível. Confira a internet e tente Ouvir resposta.")
             except OSError:
@@ -120,30 +135,17 @@ class Speaker:
         return generation
 
 
-def play_mp3(path):
-    # Somente um caminho temporário gerado pelo programa entra no comando MCI.
-    winmm = ctypes.WinDLL("winmm")
-    send = winmm.mciSendStringW
-    send.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
-    send.restype = ctypes.c_uint
-    if '"' in str(path):
-        raise ValueError("Caminho inválido")
-    def command(value):
-        buffer = ctypes.create_unicode_buffer(256)
-        if send(value, buffer, len(buffer), None):
-            raise OSError("Falha na reprodução MCI")
-        return buffer.value
-    command(f'open "{path}" type mpegvideo alias jarvisvoice')
-    try:
-        command("play jarvisvoice")
-        print("playing", flush=True)
-        started = time.monotonic()
-        while command("status jarvisvoice mode") == "playing":
-            if time.monotonic() - started > 900:
-                raise OSError("Tempo de reprodução excedido")
-            time.sleep(0.05)
-    finally:
-        command("close jarvisvoice")
+def _mp3_to_wavs(path, max_seconds=170):
+    # device_audio aceita até 180 s por WAV; pedaços menores mantêm a fala longa (até ~7 min).
+    import soundfile
+    data, rate = soundfile.read(path, dtype="int16")
+    step = int(rate * max_seconds)
+    wavs = []
+    for start in range(0, len(data), step):
+        buffer = io.BytesIO()
+        soundfile.write(buffer, data[start:start + step], rate, format="WAV", subtype="PCM_16")
+        wavs.append(buffer.getvalue())
+    return wavs
 
 
 def speech_child(path):
@@ -151,16 +153,28 @@ def speech_child(path):
         import edge_tts
     except ImportError:
         return 2
-    text = sys.stdin.buffer.read(40000).decode("utf-8")
+    try:
+        request = json.loads(sys.stdin.buffer.read(60000).decode("utf-8"))
+        text, output, gain = request["text"], request["output"], request["gain"]
+    except (ValueError, KeyError, TypeError):
+        return 3
     async def generate():
         # Um único áudio evita reiniciar o sintetizador a cada frase.
         await asyncio.wait_for(edge_tts.Communicate(text, VOICE, rate="+0%", pitch="+0Hz").save(path), 60)
     try:
         asyncio.run(generate())
+        wavs = _mp3_to_wavs(path)
     except Exception:
         return 3
+    stop = threading.Event()
+    announced = []
+    def on_started():
+        if not announced:
+            announced.append(True)
+            print("playing", flush=True)
     try:
-        play_mp3(path)
+        for wav in wavs:
+            device_audio.play_wav(wav, output, stop, on_started=on_started, gain=gain)
     except Exception:
         return 4
     return 0
@@ -175,10 +189,12 @@ def input_devices(sd):
 def resolve_device(sd, preference):
     if not preference:
         return None
-    for index, identity in input_devices(sd):
-        if identity == preference:
-            return index
-    raise UserError("O microfone escolhido não está conectado. Abra Configurar áudio e selecione outro.")
+    matches = [index for index, identity in input_devices(sd) if identity == preference]
+    if not matches:
+        raise UserError("O microfone escolhido não está conectado. Escolha outro em Configurações › Voz e áudio.")
+    if len(matches) > 1:
+        raise UserError("Há mais de um microfone com esse nome. Escolha outro em Configurações › Voz e áudio.")
+    return matches[0]
 
 
 def input_rate(sd, device):
@@ -189,7 +205,7 @@ def input_rate(sd, device):
             return rate
         except sd.PortAudioError:
             pass
-    raise UserError("Esse microfone não aceitou gravação mono. Escolha outra entrada em Configurar áudio.")
+    raise UserError("Esse microfone não aceitou gravação mono. Escolha outra entrada em Configurações › Voz e áudio.")
 
 
 def resample_audio(audio, rate):
@@ -345,7 +361,7 @@ class VoiceInput:
                                 continue
                             calibration.append(float(np.sqrt(np.mean(data * data))))
                         if len(calibration) < 3:
-                            raise UserError("O microfone abriu, mas não entregou áudio. Nenhum pedido foi enviado. Escolha outra entrada em Configurar áudio.")
+                            raise UserError("O microfone abriu, mas não entregou áudio. Nenhum pedido foi enviado. Escolha outra entrada em Configurações › Voz e áudio.")
                         gate = AdaptiveSpeechGate(calibration)
                     emit("voice_state", ("listening", "Ouvindo enquanto Ctrl+Espaço estiver pressionado; solte para enviar (limite de 30 s de fala)."
                          if job.hold_mode else ("Ouvindo. Fale agora; uma pausa de "
@@ -399,7 +415,7 @@ class VoiceInput:
         except UserError as exc:
             emit("voice_error", str(exc))
         except Exception as exc:
-            emit("voice_error", "Não consegui capturar sua fala. Confira Configurar áudio e a permissão de microfone "
+            emit("voice_error", "Não consegui capturar sua fala. Confira Configurações › Voz e áudio e a permissão de microfone "
                  f"para aplicativos da área de trabalho no Windows. ({type(exc).__name__})")
         finally:
             job.listening.clear()

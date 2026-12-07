@@ -10,6 +10,7 @@ import ctypes.wintypes
 from dataclasses import dataclass, field, replace
 import io
 import math
+import numbers
 import queue
 import threading
 import time
@@ -21,6 +22,7 @@ import appearance
 from memory import MemoryError as LocalMemoryError
 from actions import ActionError, ActionRequest
 from audio import input_rate, resolve_device, resample_audio
+import device_audio
 from core import (LIVE_AUDIO_INPUT_USD, LIVE_AUDIO_OUTPUT_USD,
                   LIVE_AUDIO_TOKENS_PER_SECOND, LIVE_CONTEXT_TARGET_TOKENS,
                   LIVE_CONTEXT_TRIGGER_TOKENS, LIVE_LOCATION, LIVE_MODEL,
@@ -524,7 +526,7 @@ class LiveConversation:
               wake_word_enabled=False, confirmations_enabled=True,
               memory_enabled=True, semantic_enabled=False, vision_scope="active",
               private_windows=(), startup_prompt="", profile_prompt=None,
-              external_speech=None):
+              external_speech=None, output_preference=None, gain=None):
         """Start Live, optionally handing completed transcripts to external speech.
 
         external_speech is an independent, non-Tk owner-created manager exposing
@@ -554,7 +556,8 @@ class LiveConversation:
         threading.Thread(target=self._work, args=(job, connection, preference,
                                                   voice_name, silence_seconds,
                                                   screen_enabled, actions_enabled,
-                                                  wake_word_enabled),
+                                                  wake_word_enabled,
+                                                  output_preference, gain),
                          daemon=True).start()
         return job.id
 
@@ -712,7 +715,8 @@ class LiveConversation:
         return True
 
     def _work(self, job, connection, preference, voice_name, silence_seconds,
-              screen_enabled, actions_enabled, wake_word_enabled):
+              screen_enabled, actions_enabled, wake_word_enabled,
+              output_preference=None, gain=None):
         identifier = None
         started = time.monotonic()
         amount = None
@@ -722,7 +726,7 @@ class LiveConversation:
                 raise UserError("O modo Natural ao vivo desta versão requer Vertex AI por projeto. "
                                 "Selecione essa opção em Configurações › Conexões.")
             if voice_name not in LIVE_VOICES.values():
-                raise UserError("Selecione uma voz nativa válida em Configurar áudio.")
+                raise UserError("Selecione uma voz nativa válida em Configurações › Voz e áudio.")
             try:
                 import numpy as np
                 import sounddevice as sd
@@ -738,12 +742,22 @@ class LiveConversation:
                 raise UserError(f"O módulo de ações locais não foi inicializado. Reabra {appearance.assistant_name()}.")
             device = resolve_device(sd, preference)
             rate = input_rate(sd, device)
+            out = None
             if job.external_speech is None:
+                if output_preference:
+                    try:
+                        out = device_audio.resolve_device(output_preference, "output", sd=sd)
+                    except device_audio.DeviceAudioError:
+                        raise UserError("O alto-falante escolhido não está conectado. "
+                                        "Escolha outro em Configurações › Voz e áudio.") from None
                 try:
-                    sd.check_output_settings(samplerate=24000, channels=1, dtype="int16")
+                    sd.check_output_settings(device=out, samplerate=24000, channels=1, dtype="int16")
                 except Exception:
-                    raise UserError("A saída padrão do Windows não aceitou o áudio de 24 kHz do Gemini. "
-                                    "Escolha outro alto-falante padrão e tente novamente.") from None
+                    if out is None:
+                        raise UserError("A saída padrão do Windows não aceitou o áudio de 24 kHz do Gemini. "
+                                        "Escolha outro alto-falante padrão e tente novamente.") from None
+                    raise UserError("O alto-falante escolhido não aceitou o áudio de 24 kHz do Gemini. "
+                                    "Escolha outro em Configurações › Voz e áudio.") from None
 
             blocks = queue.Queue(maxsize=200)
             input_fault = threading.Event()
@@ -768,10 +782,24 @@ class LiveConversation:
                     last_meter[0] = now
                     self._emit(job, "level", min(100, rms * 1000))
 
+            def read_gain():
+                # Volume quebrado vale 1,0: nunca cala o som do ao vivo.
+                try:
+                    value = gain() if gain is not None else 1.0
+                except Exception:
+                    return 1.0
+                if isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(value):
+                    return 1.0
+                return min(1.0, max(0.0, float(value)))
+
             def output_callback(outdata, frames, timestamp, status):
                 try:
                     pcm = job.playback.read(frames * 2)
-                    outdata[:, 0] = np.frombuffer(pcm, dtype="<i2")
+                    samples = np.frombuffer(pcm, dtype="<i2")
+                    level = read_gain()
+                    if level != 1.0:
+                        samples = (samples * level).astype("<i2")
+                    outdata[:, 0] = samples
                 except Exception:
                     outdata.fill(0)
                     output_fault.set()
@@ -795,7 +823,7 @@ class LiveConversation:
                     dtype="float32", callback=input_callback))
                 if job.external_speech is None:
                     streams.enter_context(sd.OutputStream(
-                        samplerate=24000, blocksize=960, channels=1,
+                        device=out, samplerate=24000, blocksize=960, channels=1,
                         dtype="int16", callback=output_callback))
                 else:
                     self._external_dispatch(job)
@@ -1169,7 +1197,13 @@ class LiveConversation:
                             transcript += text[:remaining]
                     if content is not None and content.turn_complete:
                         text = transcript.strip()
+                        # Decided before the turn event, so the Central never marks an unspoken turn as spoken.
+                        deliver_external = (bool(text) and not transcript_overflow and not interrupted
+                                            and not speech_cancelled and not job.turn_cancel.is_set()
+                                            and not job.expired.is_set() and not job.stop.is_set())
                         if text:
+                            if job.external_speech is not None and not deliver_external:
+                                self._emit(job, "turn_unspoken", None)
                             self._emit(job, "turn", text)
                         if job.external_speech is not None:
                             context = self._turn_context(job)
@@ -1178,9 +1212,7 @@ class LiveConversation:
                                     "status": "error", "session_id": job.session_id,
                                     "turn_id": context.turn_id,
                                     "message": "Transcrição excedeu o limite; resposta não falada."})
-                            elif (text and not interrupted and not speech_cancelled
-                                  and not job.turn_cancel.is_set() and not job.expired.is_set()
-                                  and not job.stop.is_set()):
+                            elif deliver_external:
                                 # Completed turns keep their captured cancellation
                                 # event until handoff; later turns get a fresh one.
                                 cancel = job.turn_cancel

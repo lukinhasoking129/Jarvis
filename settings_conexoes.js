@@ -40,6 +40,7 @@ export default {
     { from: 'api_key_label', label: 'Chave de API', keywords: ['chave', 'api'] },
     { from: 'api_key_aviso', label: 'Proteção da chave', keywords: ['chave', 'protegida', 'segurança'] },
     { from: 'google.connected', label: 'Conta Google conectada', keywords: ['google', 'conta', 'conectada'] },
+    { from: 'google.aviso', label: 'Aviso da conta Google', keywords: ['google', 'aviso', 'reconectar'] },
     { from: 'google.cliente', label: 'Arquivo do cliente Google', keywords: ['google', 'cliente', 'oauth', 'arquivo'] },
     { from: 'google_ajuda', label: 'Como conectar o Google', keywords: ['google', 'conectar', 'cliente', 'login'] },
     { from: 'google.write', label: 'Escrita autorizada', keywords: ['google', 'escrita', 'agenda', 'gmail'] },

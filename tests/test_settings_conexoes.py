@@ -212,6 +212,18 @@ class ConnectionGroupTests(unittest.TestCase):
         self.assertNotIn(FAKE_PATH, repr(snap))
         self.assertNotIn("FAKE-caminho", repr(snap))
 
+    def test_aviso_quando_o_google_recusou_a_autorizacao(self):
+        service = FakeService(client_saved=True)
+        service.status = lambda: {"connected": False, "busy": False, "write_scopes": [],
+                                  "client_saved": True, "needs_reconnect": True}
+        snap = settings_conexoes.snapshot(FakeApp(service=service))
+        self.assertEqual(snap["google"]["aviso"],
+                         "O Google recusou a autorização salva. Use Conectar para entrar de novo.")
+
+    def test_aviso_nenhum_sem_marca_de_reconexao(self):
+        snap = settings_conexoes.snapshot(FakeApp(service=FakeService(client_saved=True)))
+        self.assertEqual(snap["google"]["aviso"], "Nenhum")
+
     def test_snapshot_da_tela_inteira_sem_chave_nem_caminho(self):
         app = FakeApp(Connection(mode="gemini", api_key=FAKE_KEY, credentials_path=FAKE_PATH),
                       FakeService())
@@ -271,6 +283,36 @@ class ConnectionGroupTests(unittest.TestCase):
         result = settings_host.apply_group(app, "connection", {"mode": "gemini"}, False)
         self.assertFalse(result["ok"])
         self.assertEqual(result["message"], "Encerre a conversa antes de mudar esta opção.")
+
+
+class PreferenceFailTests(unittest.TestCase):
+    def test_chave_salva_e_preferencia_falha(self):
+        app = FakeApp(Connection(mode="gemini", api_key=OTHER_KEY))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)), \
+                mock.patch.object(assistente, "save_connection_preferences",
+                                  side_effect=OSError("disco cheio")):
+            result = settings_host.apply_group(app, "connection", {
+                "mode": "gemini", "api_key": FAKE_KEY}, False)
+            chave_gravada = connection_key.load(tmp, "gemini")
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result["message"],
+                         "A chave foi salva, mas não consegui salvar a escolha do provedor. "
+                         "Tente salvar de novo.")
+        self.assertEqual(chave_gravada, FAKE_KEY)
+        self.assertEqual(app.connection.api_key, OTHER_KEY)
+        self.assertNotIn(FAKE_KEY, result["message"])
+
+    def test_vertex_preferencia_falha_mensagem_antiga(self):
+        app = FakeApp(Connection(mode="gemini", api_key=OTHER_KEY), FakeService())
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(assistente, "DATA_DIR", pathlib.Path(tmp)), \
+                mock.patch.object(assistente, "save_connection_preferences",
+                                  side_effect=OSError("disco cheio")):
+            result = settings_host.apply_group(app, "connection", {
+                "mode": "vertex", "project": "meu-projeto-123"}, False)
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result["message"], "Não foi possível salvar a preferência local.")
 
 
 class SaveFunctionTests(unittest.TestCase):

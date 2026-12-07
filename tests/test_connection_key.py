@@ -102,6 +102,57 @@ class ConnectionKeyTests(unittest.TestCase):
         self.assertTrue(bruto.startswith(b"FAKE:"))
         self.assertNotIn(CHAVE.encode("utf-8"), bruto)
 
+    def test_ilegivel_guarda_copia_e_avisa(self):
+        self.arquivo.write_bytes(b"lixo qualquer")
+        aviso = connection_key.save(self.dir, "gemini", CHAVE, protector=self.dpapi)
+        self.assertIn("chave_api.dpapi.ilegivel", aviso)
+        guardado = self.dir / (connection_key.FILE_NAME + ".ilegivel")
+        self.assertEqual(guardado.read_bytes(), b"lixo qualquer")
+        novo = json.loads(self.dpapi.unprotect(self.arquivo.read_bytes()).decode("utf-8"))
+        self.assertEqual(novo["keys"], {"gemini": CHAVE})
+        self.assertEqual(connection_key.load(self.dir, "gemini", protector=self.dpapi), CHAVE)
+
+    def test_ilegivel_com_falha_ao_proteger_nao_mexe(self):
+        self.arquivo.write_bytes(b"lixo qualquer")
+        with self.assertRaises(OSError):
+            connection_key.save(self.dir, "gemini", CHAVE, protector=FailingDPAPI())
+        self.assertEqual(self.arquivo.read_bytes(), b"lixo qualquer")
+        self.assertFalse((self.dir / (connection_key.FILE_NAME + ".ilegivel")).exists())
+
+    def test_delete_com_arquivo_ilegivel_nao_apaga(self):
+        self.arquivo.write_bytes(b"lixo qualquer")
+        with self.assertRaises(OSError) as ctx:
+            connection_key.delete(self.dir, "gemini", protector=self.dpapi)
+        self.assertEqual(str(ctx.exception),
+                         "Não consegui abrir as chaves salvas agora; nada foi apagado. Tente de novo.")
+        self.assertEqual(self.arquivo.read_bytes(), b"lixo qualquer")
+
+    def test_leitura_que_falha_uma_vez_nao_perde_chaves(self):
+        connection_key.save(self.dir, "gemini", CHAVE, protector=self.dpapi)
+        connection_key.save(self.dir, "vertex_express", OUTRA, protector=self.dpapi)
+        flaky = FlakyDPAPI()
+        aviso = connection_key.save(self.dir, "vertex", "chave-falsa-789", protector=flaky)
+        self.assertEqual(aviso, "")
+        self.assertEqual(flaky.falhas, 0)
+        self.assertEqual(connection_key.load(self.dir, "gemini", protector=self.dpapi), CHAVE)
+        self.assertEqual(connection_key.load(self.dir, "vertex_express", protector=self.dpapi), OUTRA)
+        self.assertEqual(connection_key.load(self.dir, "vertex", protector=self.dpapi), "chave-falsa-789")
+        self.assertFalse((self.dir / (connection_key.FILE_NAME + ".ilegivel")).exists())
+
+
+class FlakyDPAPI(FakeDPAPI):
+    """Falha só na primeira leitura, como um arquivo que outro processo está usando por um instante."""
+
+    def __init__(self):
+        super().__init__()
+        self.falhas = 1
+
+    def unprotect(self, data):
+        if self.falhas:
+            self.falhas -= 1
+            raise OSError("arquivo em uso")
+        return super().unprotect(data)
+
 
 if __name__ == "__main__":
     unittest.main()

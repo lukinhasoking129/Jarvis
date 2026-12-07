@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import copy
 import threading
+from pathlib import Path
 
 DEFAULT_CONFIG = {"base_url": "http://127.0.0.1:3900", "profile_id": "",
                   "language": "Portuguese", "timeout_seconds": 180.0,
                   "api_key_env": "", "num_step": 16}
+PIPER_DIR = Path(__file__).resolve().parent / "piper_models"
 
 
 class VoicePreferencesError(ValueError):
@@ -33,7 +35,7 @@ def load(app, value):
     backend = value.get("tts_backend", "piper")
     config = value.get("voicestudio", DEFAULT_CONFIG)
     try:
-        if backend not in ("piper", "voicestudio"):
+        if backend not in ("piper", "antonio", "voicestudio"):
             raise ValueError("Motor de voz salvo inválido.")
         # No server/model/client creation. Provider module imports only httpx.
         if backend == "voicestudio" or config != DEFAULT_CONFIG:
@@ -43,7 +45,7 @@ def load(app, value):
         app.voicestudio_config = copy.deepcopy(config)
     except (ValueError, TypeError):
         # Do NOT silently route an invalid saved OmniVoice selection to Piper.
-        app.tts_backend = "voicestudio" if backend == "voicestudio" else "piper"
+        app.tts_backend = backend if backend in ("voicestudio", "antonio") else "piper"
         app.tts_config_error = "Configuração de voz inválida. Revise VoiceStudio / OmniVoice antes de iniciar."
 
 
@@ -55,13 +57,13 @@ def apply(app, backend, config):
             "busy", "_pipeline_running", "_pipeline_working", "live_active",
             "recording", "request_inflight")):
         raise VoicePreferencesError("A conversa ou o pipeline de voz ainda está aberto. Encerre a conversa pelo botão de parar/pausar, aguarde o encerramento e clique em Salvar novamente. Nenhuma preferência foi alterada.")
-    if backend not in ("piper", "voicestudio"):
-        raise VoicePreferencesError("Selecione Piper ou VoiceStudio / OmniVoice.")
+    if backend not in ("piper", "antonio", "voicestudio"):
+        raise VoicePreferencesError("Selecione Piper, Antônio ou VoiceStudio / OmniVoice.")
     if not isinstance(config, dict):
         raise VoicePreferencesError("Configuração de voz inválida. Reabra o formulário.")
     from local_providers.tts_voicestudio import validate_config
-    # Switching back to Piper must work without a configured VoiceStudio profile.
-    normalized = (dict(DEFAULT_CONFIG) if backend == "piper" and not config.get("profile_id")
+    # Switching back to Piper or Antônio must work without a configured VoiceStudio profile.
+    normalized = (dict(DEFAULT_CONFIG) if backend in ("piper", "antonio") and not config.get("profile_id")
                   else validate_config(copy.deepcopy(config)))
     stop_remote(app, close=True)
     previous = (app.tts_backend, app.voicestudio_config, app.tts_config_error)
@@ -83,12 +85,46 @@ def remote_speech(app, *, force=False):
     if getattr(app, 'tts_config_error', ''):
         raise VoicePreferencesError(app.tts_config_error)
     worker = getattr(app, '_selected_speech', None)
-    if worker is None:
+    if worker is None or getattr(worker, 'engine', 'voicestudio') != 'voicestudio':
+        stop_remote(app, close=True)
         from selected_speech import SelectedSpeech
         worker = SelectedSpeech(app.events, app.voicestudio_config,
                                 getattr(app, 'output_preference', None),
                                 signals=getattr(app, '_central_signals', None),
                                 gain=lambda: getattr(app, 'voice_volume', 1.0))
+        app._selected_speech = worker
+    return worker
+
+
+def text_speech(app, *, force=False):
+    """Speaker for the text route: VoiceStudio, local Piper, or None for Antônio (the Speaker's own voice).
+
+    Live mode keeps using remote_speech, which never returns Piper.
+    """
+    backend = getattr(app, 'tts_backend', 'piper')
+    if backend == 'voicestudio':
+        return remote_speech(app, force=force)
+    if backend != 'piper' or (not force and not app.speak_enabled.get()):
+        return None
+    if getattr(app, 'tts_config_error', ''):
+        raise VoicePreferencesError(app.tts_config_error)
+    # Voice is chosen on every call, so changing Voz Piper or the language takes effect next speech.
+    from voice_policy import choose_language, discover_piper_voices
+    voice = choose_language(app.language_preference, discover_piper_voices(PIPER_DIR),
+                            preferred_id=app.piper_voice or None).tts_voice
+    if voice is None:
+        raise VoicePreferencesError("Nenhuma voz Piper instalada para este idioma. Escolha outra voz em Configurações › Voz e áudio.")
+    worker = getattr(app, '_selected_speech', None)
+    if (worker is None or getattr(worker, 'engine', 'voicestudio') != 'piper'
+            or worker.config.get('voice') != voice.id):
+        stop_remote(app, close=True)
+        from selected_speech import SelectedSpeech
+        # 600 s is the Piper maximum: the limit covers the whole utterance, not one chunk.
+        config = {"voice": voice.id, "model_dir": str(voice.model_path.parent),
+                  "sample_rate": voice.sample_rate, "timeout_seconds": 600}
+        worker = SelectedSpeech(app.events, config, app.output_preference,
+                                signals=getattr(app, '_central_signals', None),
+                                gain=lambda: app.voice_volume, engine='piper')
         app._selected_speech = worker
     return worker
 

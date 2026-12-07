@@ -189,12 +189,10 @@ function setCompactMenu(open,{focus=false}={}) {
 let queuedSubmission=null, focusSequence=null;
 const isUserRole=role=>['user','você','voce','lucas','usuário','usuario'].includes(plain(role).toLocaleLowerCase('pt-BR'));
 let typingUntil = 0, typingPulseAt = 0, draftTimer, pollTimer, requestController;
-// Without a choice, follow Windows' reduced-motion setting. The app's Electron
-// partition is not persisted, so the button choice lasts until Jarvis closes.
-const MOTION_KEY='jarvis.central.motion';
+// A escolha de movimento vem gravada no programa (snapshot.hud.motion) e fica pronta no primeiro
+// snapshot (applyState). Até lá a página fica parada.
 const systemReducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let reduced=systemReducedMotion, motionPreference='default', motionSaved=true;
-try { const saved=localStorage.getItem(MOTION_KEY); if(saved==='reduced' || saved==='normal'){reduced=saved==='reduced';motionPreference=saved;} } catch { motionSaved=false; }
+let reduced=true, motionPreference=null, motionSaved=true;
 let token = '';
 try {
   const fragment = location.hash.slice(1);
@@ -723,6 +721,12 @@ function applyState(snapshot) {
   const nextHud={panel_on_top:snapshot.hud?.panel_on_top!==false,compact_on_top:snapshot.hud?.compact_on_top!==false};
   const hudChanged=nextHud.panel_on_top!==hud.panel_on_top || nextHud.compact_on_top!==hud.compact_on_top;
   hud=nextHud;
+  if(motionPreference===null) {   // só no primeiro snapshot: depois disso, o clique da pessoa manda
+    const saved=snapshot.hud?.motion;
+    motionPreference=['sistema','reduzido','normal'].includes(saved)?saved:'sistema';
+    reduced=motionPreference==='sistema'?systemReducedMotion:motionPreference==='reduzido';
+    updateMotionControl();
+  }
   if(Number.isSafeInteger(state.draft_push)) {
     if(draftPushSeen!==null && state.draft_push>draftPushSeen && typeof state.draft==='string') {
       ui.composer.value=state.draft;
@@ -1520,8 +1524,8 @@ const look={
   keepLogo:draft=>{logoCommitted=draft.clear?null:draft.url;logoDraft=null;void renderLogo();},
   logo:()=>logoCommitted,
   uploadLogo,
-  reducedMotion:()=>reduced,
-  toggleMotion:()=>toggleMotion(),
+  motion:()=>motionPreference ?? 'sistema',
+  setMotion:value=>setMotion(value),
 };
 const LAYOUT_NAMES=Object.freeze({central:'Central',panel:'Painel',compact:'Compacto'});
 let layout='central',layoutSequence=null;
@@ -1652,6 +1656,9 @@ function readPinResult(settings) {
   if(sequence===null || sequence===pin.seen)return;
   pin.seen=sequence;
   if(pin.pending && result.key==='panel_on_top')pinDone(result.ok===true,plain(result.message) || 'Não consegui mudar o alfinete. Tente de novo.');
+  if(result.key==='motion' && result.ok!==true) {
+    motionSaved=false;notice(plain(result.message) || 'Não consegui guardar a escolha; ela vale até fechar o Jarvis.');
+  }
 }
 $('panelPinTop').addEventListener('click',async()=>{
   const value=!(pin.pending?pin.pending.value:hud.panel_on_top);
@@ -1889,16 +1896,31 @@ function updateMotionControl() {
   document.documentElement.dataset.motion=reduced?'reduced':'normal';
   ui.motionButton.setAttribute('aria-pressed',String(reduced));
   ui.motionButton.textContent=reduced?'Movimento reduzido':'Animação ativa';
-  ui.motionButton.title=reduced?'Ativar animação contínua':'Reduzir movimento (vale até fechar o Jarvis)';
+  ui.motionButton.title=reduced?'Ativar animação contínua':'Reduzir movimento';
   ui.motionButton.setAttribute('aria-label',`${ui.motionButton.textContent}. ${reduced?'Ativar animação':'Reduzir movimento'}`);
   $('motionMenu').setAttribute('aria-pressed',String(reduced));$('motionMenu').textContent=reduced?'Ativar animação':'Reduzir movimento';
 }
 updateMotionControl();
-function toggleMotion() {
-  reduced=!reduced;motionPreference=reduced?'reduced':'normal';
-  try { localStorage.setItem(MOTION_KEY,motionPreference);motionSaved=true; } catch { motionSaved=false; }
-  updateMotionControl();
-  notice(`${reduced?'Movimento reduzido':'Animação ativa'} · ${motionSaved?'vale até fechar o Jarvis.':'armazenamento indisponível; escolha válida nesta página.'}`);
+// value: 'sistema' (segue o Windows), 'reduzido' ou 'normal'. Valor fora disso não é gravado.
+async function setMotion(value) {
+  let accepted=false;
+  if(['sistema','reduzido','normal'].includes(value)) {
+    motionPreference=value;
+    reduced=value==='sistema'?systemReducedMotion:value==='reduzido';
+    updateMotionControl();
+    accepted=await command('settings_set',{key:'motion',value});
+  }
+  if(accepted) {
+    motionSaved=true;
+    notice(value==='sistema'
+      ? `Seguindo o Windows (${reduced?'movimento reduzido':'animação ativa'}) · a escolha fica guardada.`
+      : value==='reduzido' ? 'Movimento reduzido · a escolha fica guardada.' : 'Animação ativa · a escolha fica guardada.');
+  } else {
+    motionSaved=false;notice('Não consegui guardar a escolha; ela vale até fechar o Jarvis.');
+  }
+}
+async function toggleMotion() {
+  return setMotion(reduced?'normal':'reduzido');
 }
 ui.motionButton.addEventListener('click',toggleMotion);$('motionMenu').addEventListener('click',toggleMotion);
 document.addEventListener('keydown',event=>{

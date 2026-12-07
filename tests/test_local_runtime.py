@@ -6,6 +6,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
+
 from assistente import App, CONVERSATION_MODES
 from local_providers.base import EngineSession, Msg
 from local_runtime import LocalPipelineRuntime
@@ -107,6 +109,48 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(events.get_nowait(), ("error", "ValueError: Modelo ausente"))
         self.assertEqual(events.get_nowait(), ("stopped", None))
         self.assertFalse(runtime.ready.is_set())
+
+    def _run_failing(self, config, error):
+        events = queue.Queue()
+        runtime = LocalPipelineRuntime(config, "prompt", [], events)
+        async def fail(cfg):
+            raise error
+        with patch("local_runtime.discover_providers"), patch(
+                "local_runtime.build_pipeline", side_effect=fail):
+            runtime.run()
+        self.assertFalse(runtime.ready.is_set())
+        return events.get_nowait()
+
+    def test_ollama_offline_message(self):
+        config = SimpleNamespace(llm_id="llm:ollama", llm_config={"base_url": "http://127.0.0.1:11434"})
+        error = httpx.ConnectError("connection refused",
+                                   request=httpx.Request("POST", "http://127.0.0.1:11434/v1/chat/completions"))
+        self.assertEqual(self._run_failing(config, error),
+                         ("error", "O Ollama não está respondendo. Abra o Ollama e tente de novo."))
+
+    def test_missing_model_message(self):
+        config = SimpleNamespace(llm_id="llm:ollama", llm_config={"base_url": "http://127.0.0.1:11434"})
+        request = httpx.Request("POST", "http://127.0.0.1:11434/api/chat")
+        response = httpx.Response(404, request=request)
+        error = httpx.HTTPStatusError("model not found", request=request, response=response)
+        self.assertEqual(self._run_failing(config, error),
+                         ("error", "O modelo escolhido não está instalado no Ollama. "
+                                   "Confira o nome em Configurações › Conversa e instale com ollama pull."))
+
+    def test_other_provider_offline_keeps_original_text(self):
+        config = SimpleNamespace(llm_id="llm:openai-compatible", llm_config={"base_url": "http://127.0.0.1:1234"})
+        error = httpx.ConnectError("connection refused",
+                                   request=httpx.Request("POST", "http://127.0.0.1:1234/v1/chat/completions"))
+        self.assertEqual(self._run_failing(config, error),
+                         ("error", "ConnectError: connection refused"))
+
+    def test_ollama_selected_but_other_service_fails_keeps_original_text(self):
+        config = SimpleNamespace(llm_id="llm:ollama", llm_config={"base_url": "http://127.0.0.1:11434"})
+        request = httpx.Request("POST", "http://127.0.0.1:8880/tts")
+        response = httpx.Response(404, request=request)
+        error = httpx.HTTPStatusError("not found", request=request, response=response)
+        self.assertEqual(self._run_failing(config, error),
+                         ("error", "HTTPStatusError: not found"))
 
     def test_interrupt_preserves_session_frozen_cancel_predicate_and_next_turn(self):
         events = queue.Queue()

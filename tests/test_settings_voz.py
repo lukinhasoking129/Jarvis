@@ -3,6 +3,7 @@
 App falso (SimpleNamespace) e variável falsa no lugar do tk.BooleanVar: nada de Tk.
 device_audio, voice_policy e voicestudio_host entram por unittest.mock. Esperas em thread com limite.
 """
+from pathlib import Path
 import threading
 import types
 import unittest
@@ -252,7 +253,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(snap["piper_voices"][0], {"value": "", "label": settings_voz.AUTO_VOICE_LABEL})
         self.assertIn({"value": PIPER_ID, "label": f"{PIPER_ID} (pt-BR)"}, snap["piper_voices"])
         self.assertIn({"value": "voz_antiga", "label": "voz_antiga (indisponível)", "disabled": True}, snap["piper_voices"])
-        self.assertEqual(snap["economic_voice"], "Antônio")
+        self.assertNotIn("economic_voice", snap)
         self.assertIn({"value": "pt-BR", "label": "Português (Brasil)"}, snap["languages"])
         for item in snap["languages"]:
             self.assertNotIn("pt-BR)", item["label"])  # sem código ISO na etiqueta
@@ -296,6 +297,31 @@ class RegistryTests(unittest.TestCase):
         for key in settings_voz.OPTIONS:
             self.assertIsNotNone(settings_schema.option(key), key)
         self.assertEqual(set(settings_voz.ACTIONS), {"devices_refresh", "voice_test", "mic_test"})
+
+
+class OutputSwitchAndTextTests(unittest.TestCase):
+    def setUp(self):
+        reset_cache()
+        set_cache()
+
+    def test_trocar_alto_falante_fecha_tocador(self):
+        worker = mock.Mock()
+        app = make_app(_selected_speech=worker)
+        settings_voz.OPTIONS["output_device"][1](app, 5)
+        worker.close.assert_called_once_with()
+        self.assertIsNone(app._selected_speech)
+
+    def test_textos_da_tela_novos(self):
+        source = (Path(__file__).resolve().parent.parent / "settings_voz.js").read_text(encoding="utf-8")
+        self.assertIn("Vale em todos os modos. Se o salvo sumir, aparece como indisponível.", source)
+        self.assertIn("De 0 (mudo) a 1 (máximo). Vale em todos os modos.", source)
+        self.assertIn("Piper fala no computador, sem internet. Antônio manda o texto das respostas à "
+                      "Microsoft e vale nas conversas por texto; no modo local, fala o Piper. "
+                      "VoiceStudio usa o serviço configurado abaixo.", source)
+        self.assertIn("[['piper', 'Piper (no computador)'], ['antonio', 'Antônio (internet, Microsoft)'], "
+                      "['voicestudio', 'VoiceStudio']]", source)
+        self.assertNotIn("Voz do modo Econômico", source)
+        self.assertNotIn("economic_voice", source)
 
 
 if __name__ == "__main__":

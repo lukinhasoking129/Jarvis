@@ -142,7 +142,8 @@ class App:
         self._applied_assistant_name = appearance.assistant_name(self)
         root.title(assistant_names.window_title(appearance.assistant_name(self)))
         root.configure(bg=BG)
-        self.speaker = Speaker(self.events)
+        self.speaker = Speaker(self.events, output=lambda: getattr(self, 'output_preference', None),
+                               gain=lambda: getattr(self, 'voice_volume', 1.0))
         self.voice = VoiceInput(self.events)
         self.ledger = Ledger(DATA_DIR / "consumo.sqlite3")
         self.memory = MemoryStore(DATA_DIR / "memoria.sqlite3")
@@ -197,6 +198,7 @@ class App:
         self.saved_compact_on_top = True
         self.saved_compact_mode = False
         self.saved_vision_scope = "main"
+        self.saved_motion = "sistema"
         self.saved_private_windows = "Bitwarden, KeePass, 1Password, Gerenciador de Senhas"
         self.saved_autonomous_mode = False
         self.saved_notifications_enabled = True
@@ -258,6 +260,8 @@ class App:
                 if (value.get("vision_scope_v2") is True and
                         value.get("vision_scope") in ("active", "main", "all")):
                     self.saved_vision_scope = value["vision_scope"]
+                if value.get("motion") in ("sistema", "reduzido", "normal"):
+                    self.saved_motion = value["motion"]
                 if isinstance(value.get("private_windows"), str):
                     self.saved_private_windows = value["private_windows"][:500]
                 if isinstance(value.get("notifications_enabled"), bool):
@@ -325,6 +329,7 @@ class App:
         self.compact_on_top = tk.BooleanVar(value=self.saved_compact_on_top)
         self.compact_mode = tk.BooleanVar(value=self.saved_compact_mode)
         self.vision_scope = tk.StringVar(value=self.saved_vision_scope)
+        self.motion_preference = tk.StringVar(value=self.saved_motion)
         self.private_windows = tk.StringVar(value=self.saved_private_windows)
         # Modo autônomo
         self.autonomous_mode = tk.BooleanVar(value=self.saved_autonomous_mode)
@@ -1237,9 +1242,9 @@ class App:
         if self.save_audio_preferences() is False:
             self.audio_preference, self.output_preference, self.language_preference = previous
             raise OSError('Não foi possível salvar as preferências de voz; seleção anterior mantida.')
-        return {'saved': True, 'language': self.language_preference,
-                'selected_output_routes': ['pipeline'],
-                'other_routes_output': 'Windows default'}
+        from voicestudio_host import stop_remote
+        stop_remote(self, close=True)  # the saved speaker would otherwise stay on the old one
+        return {'saved': True, 'language': self.language_preference}
 
     def set_continuity_enabled(self, enabled):
         from session_continuity import SessionContinuityStore
@@ -1728,6 +1733,8 @@ class App:
         self.live_job = self.live.start(
             self.connection, self.audio_preference, self.live_voice,
             external_speech=external_speech,
+            output_preference=self.output_preference,
+            gain=lambda: getattr(self, 'voice_volume', 1.0),
             silence_seconds=self.silence_seconds.get(),
             screen_enabled=self.live_screen_enabled.get(),
             actions_enabled=self.local_actions_enabled.get(),
@@ -2264,10 +2271,17 @@ class App:
         try:
             target = DATA_DIR / "audio.json"
             temporary = target.with_suffix(".tmp")
+            existing = None
             try:
-                existing = json.loads(target.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                existing = None
+                raw = target.read_bytes()
+            except OSError:
+                raw = None  # sem arquivo (ou ilegível): nada a preservar nem a copiar
+            if raw is not None:
+                try:
+                    existing = json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    # JSON estragado: guarda a cópia antes de regravar; se falhar, o OSError cai no return False
+                    target.with_name("audio.json.estragado").write_bytes(raw)
             settings = dict(existing) if isinstance(existing, dict) else {}
             known = {"device": self.audio_preference,
                         "output_device": getattr(self, 'output_preference', None),
@@ -2290,6 +2304,7 @@ class App:
                         "compact_mode": self.compact_mode.get(),
                         "vision_scope": self.vision_scope.get(),
                         "vision_scope_v2": True,
+                        "motion": self.motion_preference.get() if hasattr(self, "motion_preference") else "sistema",
                         "private_windows": self.private_windows.get(),
                         "autonomous_mode": self.autonomous_mode.get(),
                         "notifications_enabled": self.notifications_enabled.get(),
@@ -2631,11 +2646,11 @@ class App:
             if self.conversation_mode.get() == CONVERSATION_MODES[2]:
                 self.status.set("No modo local, a voz Piper acompanha a resposta. Reenvie o texto para ouvir novamente.")
             else:
-                from voicestudio_host import remote_speech
+                from voicestudio_host import text_speech
                 try:
-                    self.waiting_for_speech = (remote_speech(self, force=True) or self.speaker).say(self.last_answer)
-                except (ValueError, TypeError):
-                    self.speech_status.set('Revise a configuração VoiceStudio; nenhuma voz alternativa foi usada.')
+                    self.waiting_for_speech = (text_speech(self, force=True) or self.speaker).say(self.last_answer)
+                except (ValueError, TypeError) as exc:
+                    self.speech_status.set(str(exc))
 
     def new_chat(self):
         if self.busy:
@@ -2689,9 +2704,14 @@ class App:
                     elif live_kind == "interrupted":
                         self.speech_status.set(value)
                         self.status.set(f"Você interrompeu {appearance.assistant_name(self)}; continue falando.")
+                    elif live_kind == "turn_unspoken":
+                        self._live_turn_unspoken = True
                     elif live_kind == "turn":
                         self.last_answer = value
-                        self.append(f"{appearance.assistant_name(self)} ao vivo", value)
+                        try:
+                            self.append(f"{appearance.assistant_name(self)} ao vivo", value)
+                        finally:
+                            self._live_turn_unspoken = False
                         self._completion_notice("live:" + str(__import__("time").monotonic_ns()), "Resposta ao vivo pronta")
                     elif live_kind == "vision":
                         if value == 1:
@@ -2748,6 +2768,7 @@ class App:
                     elif live_kind == "stopped":
                         self.live_active = False
                         self.live_job = None
+                        self._live_turn_unspoken = False  # o "turn" que vinha depois do aviso pode ter sido descartado
                         self.mic_level.set(0)
                         self.mic_button.configure(text="Falar e enviar áudio")
                         self.set_busy(False)
@@ -2787,13 +2808,13 @@ class App:
                     self.status.set(f"Resposta em {seconds:.1f}s · {fee}{learned}")
                     self.set_busy(False)
                     if not self.request_cancel.is_set() and (self.speak_enabled.get() or self.force_speech):
-                        from voicestudio_host import remote_speech
+                        from voicestudio_host import text_speech
                         try:
-                            output = remote_speech(self, force=self.force_speech) or self.speaker
+                            output = text_speech(self, force=self.force_speech) or self.speaker
                             self.waiting_for_speech = output.say(answer)
-                        except (ValueError, TypeError):
+                        except (ValueError, TypeError) as exc:
                             self.waiting_for_speech = None
-                            self.speech_status.set('Configuração VoiceStudio inválida; texto preservado, sem fallback.')
+                            self.speech_status.set(str(exc))
                             if self.conversation:
                                 self.pause_conversation()
                         if self.conversation:
@@ -2877,7 +2898,7 @@ class App:
                             self.schedule_listen()
                         elif self.conversation:
                             self.pause_conversation()
-                            self.status.set("Conversa pausada: a saída de voz falhou. Teste a voz em Configurar áudio.")
+                            self.status.set("Conversa pausada: a saída de voz falhou. Teste a voz em Configurações › Voz e áudio.")
                 elif kind == "job_completed":
                     self._completion_notice("job:" + value.id,
                         "Tarefa local concluída" if value.status == "passed" else "Tarefa local não concluída",

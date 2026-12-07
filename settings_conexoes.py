@@ -78,15 +78,20 @@ def _apply(app, values, confirmed):
         connection.validate()
     except UserError as exc:
         raise ValueError(str(exc)) from None
+    aviso = ""
     if digitada and not vertex:
         # Só depois de validar: a chave normalizada é a que vai para o disco.
         try:
-            connection_key.save(_data_dir(app), connection.mode, connection.api_key)
+            aviso = connection_key.save(_data_dir(app), connection.mode, connection.api_key)
         except OSError as exc:
             raise ValueError(str(exc)) from None
     try:
         save_connection_preferences(connection)
     except OSError:
+        if digitada and not vertex:
+            # A chave já foi gravada acima nesta chamada: a mensagem precisa dizer isso.
+            raise ValueError("A chave foi salva, mas não consegui salvar a escolha do provedor. "
+                             "Tente salvar de novo.") from None
         raise ValueError("Não foi possível salvar a preferência local.") from None
     app.connection = connection
     setattr(app, PENDING, "")
@@ -95,7 +100,8 @@ def _apply(app, values, confirmed):
     status = getattr(app, "status", None)
     if status is not None and status.get() == OPENING_SETUP:
         status.set("Pronto.")
-    return "Conexão salva. Envie uma mensagem para testar a autenticação e o modelo."
+    retorno = "Conexão salva. Envie uma mensagem para testar a autenticação e o modelo."
+    return f"{retorno} {aviso}" if aviso else retorno
 
 
 def _pick_credentials(app, item_id, confirmed):
@@ -138,7 +144,9 @@ def _remember(app):
                  "write": ", ".join(NOMES_ESCRITA.get(k, k) for k in status.get("write_scopes", [])) or "Nenhuma",
                  "busy": bool(operation["busy"] or status.get("busy")),
                  "last": operation.get("last", ""),
-                 "cliente": "Guardado com a proteção do Windows" if status.get("client_saved") else "Ainda não escolhido"}
+                 "cliente": "Guardado com a proteção do Windows" if status.get("client_saved") else "Ainda não escolhido",
+                 "aviso": ("O Google recusou a autorização salva. Use Conectar para entrar de novo."
+                           if status.get("needs_reconnect") else "Nenhum")}
     app._settings_google = state
     return state
 
@@ -271,7 +279,9 @@ AVISO_CHAVE = ("A chave fica guardada com a proteção do Windows, só para a su
 AJUDA_GOOGLE = ("Primeira vez: no Google Cloud, em APIs e serviços › Credenciais, crie um ID do cliente OAuth "
                 "do tipo App para computador e baixe o JSON; ative também as APIs do Gmail e do Google Agenda. "
                 "O login fica salvo neste computador. Se o app OAuth estiver em modo Teste no Google, "
-                "o login é pedido de novo a cada 7 dias.")
+                "o login é pedido de novo a cada 7 dias. Para o login não vencer: em Google Auth Platform › Público, "
+                "publique o app (Em produção) e conecte de novo uma vez. Depois disso o login fica até você desconectar, "
+                "salvo se trocar a senha, revogar o acesso ou passar 6 meses sem usar.")
 
 
 def snapshot(app):

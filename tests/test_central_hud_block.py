@@ -40,27 +40,45 @@ def make_app(**overrides):
 class HudBlockTests(unittest.TestCase):
     def test_sem_atributos_os_dois_ficam_ligados(self):
         self.assertEqual(bridge._hud_block(types.SimpleNamespace()),
-                         {'panel_on_top': True, 'compact_on_top': True})
+                         {'panel_on_top': True, 'compact_on_top': True, 'motion': 'sistema'})
 
     def test_panel_desligado_so_afeta_o_painel(self):
         app = types.SimpleNamespace(panel_on_top=Var(False), compact_on_top=Var(True))
         self.assertEqual(bridge._hud_block(app),
-                         {'panel_on_top': False, 'compact_on_top': True})
+                         {'panel_on_top': False, 'compact_on_top': True, 'motion': 'sistema'})
 
     def test_compact_desligado_so_afeta_o_compacto(self):
         app = types.SimpleNamespace(panel_on_top=Var(True), compact_on_top=Var(False))
         self.assertEqual(bridge._hud_block(app),
-                         {'panel_on_top': True, 'compact_on_top': False})
+                         {'panel_on_top': True, 'compact_on_top': False, 'motion': 'sistema'})
 
     def test_get_que_falha_conta_como_ligado(self):
         app = types.SimpleNamespace(panel_on_top=Quebrada(), compact_on_top=Quebrada())
         self.assertEqual(bridge._hud_block(app),
-                         {'panel_on_top': True, 'compact_on_top': True})
+                         {'panel_on_top': True, 'compact_on_top': True, 'motion': 'sistema'})
 
     def test_objeto_qualquer_nao_desliga(self):
         app = types.SimpleNamespace(panel_on_top=object(), compact_on_top=None)
         self.assertEqual(bridge._hud_block(app),
-                         {'panel_on_top': True, 'compact_on_top': True})
+                         {'panel_on_top': True, 'compact_on_top': True, 'motion': 'sistema'})
+
+    def test_motion_vem_da_preferencia(self):
+        app = types.SimpleNamespace(panel_on_top=Var(True), compact_on_top=Var(True),
+                                    motion_preference=Var('reduzido'))
+        self.assertEqual(bridge._hud_block(app)['motion'], 'reduzido')
+
+    def test_motion_valor_estranho_ou_erro_vira_sistema(self):
+        for value in ('xyz', None, 3):
+            with self.subTest(value=value):
+                app = types.SimpleNamespace(panel_on_top=Var(True), compact_on_top=Var(True),
+                                            motion_preference=Var(value))
+                self.assertEqual(bridge._hud_block(app)['motion'], 'sistema')
+        app = types.SimpleNamespace(panel_on_top=Var(True), compact_on_top=Var(True),
+                                    motion_preference=Quebrada())
+        self.assertEqual(bridge._hud_block(app)['motion'], 'sistema')
+
+    def test_motion_sem_atributo_vira_sistema(self):
+        self.assertEqual(bridge._hud_block(types.SimpleNamespace())['motion'], 'sistema')
 
 
 class SpokenSignalTests(unittest.TestCase):
@@ -88,6 +106,16 @@ class SpokenSignalTests(unittest.TestCase):
 
     def test_force_speech_marca_falada(self):
         app = make_app(speak_enabled=Var(False), force_speech=True)
+        bridge.remember(app, bridge.appearance.DEFAULT['name'], "oi")
+        self.assertIs(app._central_messages[-1]['spoken'], True)
+
+    def test_turno_ao_vivo_nao_falado_marca_nao_falada(self):
+        app = make_app(speak_enabled=Var(True), live_active=True, _live_turn_unspoken=True)
+        bridge.remember(app, bridge.appearance.DEFAULT['name'], "oi")
+        self.assertIs(app._central_messages[-1]['spoken'], False)
+
+    def test_turno_ao_vivo_falado_marca_falada(self):
+        app = make_app(speak_enabled=Var(False), live_active=True, _live_turn_unspoken=False)
         bridge.remember(app, bridge.appearance.DEFAULT['name'], "oi")
         self.assertIs(app._central_messages[-1]['spoken'], True)
 

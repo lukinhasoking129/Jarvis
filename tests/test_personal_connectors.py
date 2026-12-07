@@ -446,6 +446,68 @@ class PersonalConnectorTests(unittest.TestCase):
             self.connector.list_calendar_events()
         self.assertNotIn("PRIVATE", str(error.exception))
 
+    def expire_calendar(self):
+        self.connect(["calendar"])
+        expired = FakeCredentials([pc.GOOGLE_SCOPES["calendar"]], valid=False)
+        self.credentials_factory.side_effect = None
+        self.credentials_factory.return_value = expired
+
+    def test_invalid_grant_marks_reconnect_and_keeps_token(self):
+        from google.auth.exceptions import RefreshError
+        self.expire_calendar()
+        self.connector._refresher = Mock(side_effect=RefreshError("invalid_grant: Token has been expired or revoked."))
+        with self.assertRaises(pc.ConnectorError) as error:
+            self.connector.list_calendar_events()
+        self.assertIn("O Google recusou a autorização salva", str(error.exception))
+        self.assertNotIn("invalid_grant", str(error.exception))
+        self.assertTrue(self.connector._reconnect_path.is_file())
+        self.assertTrue(self.connector._token_path.is_file())
+        status = self.connector.status()
+        self.assertTrue(status["needs_reconnect"])
+        self.assertFalse(status["connected"])
+        self.assertIn("reconecte", status["status"])
+
+    def test_transport_error_does_not_mark_and_keeps_token(self):
+        from google.auth.exceptions import TransportError
+        self.expire_calendar()
+        self.connector._refresher = Mock(side_effect=TransportError("PRIVATE network detail"))
+        with self.assertRaises(pc.ConnectorError) as error:
+            self.connector.list_calendar_events()
+        self.assertIn("Sem conexão com o Google agora", str(error.exception))
+        self.assertNotIn("PRIVATE", str(error.exception))
+        self.assertFalse(self.connector._reconnect_path.exists())
+        self.assertTrue(self.connector._token_path.is_file())
+        status = self.connector.status()
+        self.assertFalse(status["needs_reconnect"])
+        self.assertTrue(status["connected"])
+
+    def test_successful_refresh_clears_mark(self):
+        from google.auth.exceptions import RefreshError
+        self.expire_calendar()
+        self.connector._refresher = Mock(side_effect=RefreshError("invalid_grant: revoked"))
+        with self.assertRaises(pc.ConnectorError):
+            self.connector.list_calendar_events()
+        self.assertTrue(self.connector._reconnect_path.is_file())
+        def refresh(credentials):
+            credentials.valid = True
+            credentials.token = "PRIVATE-refreshed-token"
+        self.connector._refresher = Mock(side_effect=refresh)
+        self.connector.list_calendar_events()
+        self.assertFalse(self.connector._reconnect_path.exists())
+        status = self.connector.status()
+        self.assertTrue(status["connected"])
+        self.assertFalse(status["needs_reconnect"])
+
+    def test_connect_and_disconnect_clear_mark(self):
+        self.connect(["calendar"])
+        self.connector._reconnect_path.touch()
+        self.connect(["calendar"])
+        self.assertFalse(self.connector._reconnect_path.exists())
+        self.connector._reconnect_path.touch()
+        self.connector.disconnect()
+        self.assertFalse(self.connector._reconnect_path.exists())
+        self.assertFalse(self.connector._token_path.exists())
+
     def test_record_rejects_scope_escalation_endpoint_and_ignores_cloud_fields(self):
         self.connect()
         record = self.connector._load_record()

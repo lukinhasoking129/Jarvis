@@ -17,6 +17,37 @@ import threading
 from local_providers.registry import build_pipeline, discover_providers
 
 
+def _error_text(exc, config=None) -> str:
+    """Texto em português só para falhas do Ollama local; o resto segue igual."""
+    fallback = f"{type(exc).__name__}: {exc}"
+    try:
+        import httpx
+    except ImportError:
+        return fallback
+    if getattr(config, "llm_id", None) != "llm:ollama":
+        return fallback
+    base = (getattr(config, "llm_config", None) or {}).get("base_url") or "http://localhost:11434"
+    try:
+        ollama = httpx.URL(base)
+    except Exception:
+        return fallback
+    for err in (exc, getattr(exc, "__cause__", None)):
+        if not isinstance(err, (httpx.ConnectError, httpx.HTTPStatusError)):
+            continue
+        try:
+            url = err.request.url  # ConnectError sem request levanta RuntimeError
+        except RuntimeError:
+            continue
+        if url.host != ollama.host or url.port != ollama.port:
+            continue
+        if isinstance(err, httpx.ConnectError):
+            return "O Ollama não está respondendo. Abra o Ollama e tente de novo."
+        if err.response.status_code == 404:
+            return ("O modelo escolhido não está instalado no Ollama. "
+                    "Confira o nome em Configurações › Conversa e instale com ollama pull.")
+    return fallback
+
+
 class LocalPipelineRuntime:
     def __init__(self, config, system_prompt, tools, events, *,
                  on_tools=None, on_audio=None, initial_history=None,
@@ -123,7 +154,7 @@ class LocalPipelineRuntime:
         except asyncio.CancelledError:
             pass
         except Exception as exc:
-            self.events.put(("error", f"{type(exc).__name__}: {exc}"))
+            self.events.put(("error", _error_text(exc, self.config)))
         finally:
             self.ready.clear()
             self.stop_event.set()
@@ -218,7 +249,7 @@ class LocalPipelineRuntime:
                         raise
                     self.events.put(("turn_interrupted", None))
                 except Exception as exc:
-                    self.events.put(("error", f"{type(exc).__name__}: {exc}"))
+                    self.events.put(("error", _error_text(exc, self.config)))
                 finally:
                     # Invalidate every captured approval/effect lease when its
                     # turn ends, even if a timed-out to_thread worker survives.

@@ -57,6 +57,8 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_SECRET_BYTES = 128 * 1024
 HTTP_TIMEOUT = 15
 TOKEN_FILE = "google-personal.dpapi"
+# Marca vazia: o Google recusou o login salvo. Sem segredo; o token não é apagado por ela.
+RECONNECT_FILE = "google-personal.reconectar"
 CLIENT_FILE = "google-cliente.dpapi"
 
 
@@ -320,6 +322,7 @@ class GooglePersonalConnector:
                  credentials_factory=None, transport=None, refresher=None, mutation_transport=None):
         self._base_dir = Path(base_dir).absolute()
         self._token_path = self._base_dir / TOKEN_FILE
+        self._reconnect_path = self._base_dir / RECONNECT_FILE
         self._client_path = self._base_dir / CLIENT_FILE
         self._protector = protector if protector is not None else WindowsDPAPI()
         self._flow_factory = flow_factory
@@ -346,7 +349,7 @@ class GooglePersonalConnector:
         """Local-only, nonblocking snapshot; not remote grant/account validation."""
         if not self._lock.acquire(blocking=False):
             return {
-                "configured": False, "connected": False, "scopes": [], "busy": True,
+                "configured": False, "connected": False, "needs_reconnect": False, "scopes": [], "busy": True,
                 **self._busy_metadata, "read_only": True, "write_scopes": [], "remote_verified": False,
                 "status": "operação Google em andamento", "disconnect_revokes_remote": False,
             }
@@ -364,12 +367,20 @@ class GooglePersonalConnector:
                     readable = True
                 except ConnectorError:
                     pass
+            needs_reconnect = readable and self._reconnect_path.is_file()
+            if needs_reconnect:
+                texto = "o Google recusou a autorização salva; reconecte"
+            elif readable:
+                texto = "conectado localmente; autorização remota não verificada"
+            else:
+                texto = "não conectado"
             return {
-                "configured": present, "connected": readable, "scopes": scopes, "busy": False,
+                "configured": present, "connected": readable and not needs_reconnect,
+                "needs_reconnect": needs_reconnect, "scopes": scopes, "busy": False,
                 "dependency_available": self._dependencies_available(),
                 "token_storage": "windows-dpapi" if self._protector.available else "unavailable",
                 "read_only": not bool(write_scopes), "write_scopes": write_scopes, "remote_verified": False,
-                "status": "conectado localmente; autorização remota não verificada" if readable else "não conectado",
+                "status": texto,
                 "disconnect_revokes_remote": False,
                 "client_saved": self._client_path.is_file(),
             }
@@ -547,6 +558,7 @@ class GooglePersonalConnector:
                         access_type="offline", prompt="consent", include_granted_scopes="false",
                     )
                 self._save_credentials(credentials, selected)
+                self._clear_reconnect()
             except ConnectorError:
                 raise
             except ImportError:
@@ -560,10 +572,36 @@ class GooglePersonalConnector:
         with self._lock:
             try:
                 self._token_path.unlink(missing_ok=True)
+                self._reconnect_path.unlink(missing_ok=True)
             except OSError:
                 raise ConnectorError("Não foi possível remover as credenciais locais.") from None
             return {"connected": False, "remote_revoked": False,
                     "message": "Credenciais locais removidas. Para revogar acesso remoto, use as permissões da Conta Google."}
+
+    def _clear_reconnect(self):
+        try:
+            self._reconnect_path.unlink(missing_ok=True)
+        except OSError:
+            pass  # marca sobrando só faz pedir reconexão; não derruba a operação
+
+    def _refresh_failure(self, exc):
+        """Traduz a falha da renovação em mensagem segura (nunca o texto original)."""
+        if isinstance(exc, ConnectorError):
+            return exc
+        try:
+            from google.auth import exceptions as auth_errors
+        except ImportError:
+            return ConnectorError("Autorização Google expirada ou inválida; reconecte pela interface.")
+        if isinstance(exc, auth_errors.RefreshError) and "invalid_grant" in str(exc):
+            try:
+                self._reconnect_path.touch()
+            except OSError:
+                pass
+            return ConnectorError("O Google recusou a autorização salva (venceu ou foi revogada). "
+                                  "Reconecte a conta em Configurações › Conexões.")
+        if isinstance(exc, (auth_errors.TransportError, OSError)):
+            return ConnectorError("Sem conexão com o Google agora. O login continua salvo; tente de novo mais tarde.")
+        return ConnectorError("Autorização Google expirada ou inválida; reconecte pela interface.")
 
     def _credentials(self, service, *, write=False):
         record = self._load_record()
@@ -580,23 +618,29 @@ class GooglePersonalConnector:
             if not credentials.valid:
                 if not credentials.refresh_token:
                     raise ValueError("no refresh token")
-                if self._refresher is not None:
-                    self._refresher(credentials)
-                else:
-                    import requests
-                    from google.auth.transport.requests import Request as AuthRequest
-                    with requests.Session() as session:
-                        session.trust_env = False
-                        request = AuthRequest(session=session)
-                        def bounded_request(**kwargs):
-                            if kwargs.get("url") != TOKEN_URI:
-                                raise ConnectorError("Endpoint OAuth não permitido.")
-                            kwargs["timeout"] = HTTP_TIMEOUT
-                            kwargs["allow_redirects"] = False
-                            return request(**kwargs)
-                        with _quiet_auth_logs():
-                            credentials.refresh(bounded_request)
+                try:
+                    if self._refresher is not None:
+                        self._refresher(credentials)
+                    else:
+                        import requests
+                        from google.auth.transport.requests import Request as AuthRequest
+                        with requests.Session() as session:
+                            session.trust_env = False
+                            request = AuthRequest(session=session)
+                            def bounded_request(**kwargs):
+                                if kwargs.get("url") != TOKEN_URI:
+                                    raise ConnectorError("Endpoint OAuth não permitido.")
+                                kwargs["timeout"] = HTTP_TIMEOUT
+                                kwargs["allow_redirects"] = False
+                                return request(**kwargs)
+                            with _quiet_auth_logs():
+                                credentials.refresh(bounded_request)
+                except ImportError:
+                    raise  # cai no aviso de dependência abaixo, como antes
+                except Exception as exc:
+                    raise self._refresh_failure(exc) from None
                 self._save_credentials(credentials, record["scopes"])
+                self._clear_reconnect()
             if not credentials.valid or not isinstance(credentials.token, str) or not credentials.token:
                 raise ValueError("invalid token")
             return credentials

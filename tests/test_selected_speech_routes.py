@@ -83,8 +83,8 @@ class SelectedSpeechRouteTests(unittest.TestCase):
         })))
         h.app.poll()
 
-    def test_economic_default_uses_edge_without_constructing_selected_speech(self):
-        with self.host() as h:
+    def test_economic_antonio_uses_edge_without_constructing_selected_speech(self):
+        with self.host(audio={"tts_backend": "antonio"}) as h:
             self.answer(h)
             h.app.speaker.say.assert_called_once_with("Synthetic complete answer")
             h.speech_factory.assert_not_called()
@@ -146,7 +146,7 @@ class SelectedSpeechRouteTests(unittest.TestCase):
             h.app.speaker.say.assert_not_called()
             self.assertIsNone(h.app.waiting_for_speech)
             self.assertEqual(h.app.last_answer, "Synthetic complete answer")
-            self.assertIn("sem fallback", h.app.speech_status.get())
+            self.assertEqual(h.app.speech_status.get(), "Synthetic invalid selected voice")
 
     def test_canceled_economic_answer_is_text_only(self):
         with self.host(selected=True) as h:
@@ -170,8 +170,8 @@ class SelectedSpeechRouteTests(unittest.TestCase):
             self.assertEqual(worker.say.call_count, 2)
             self.assertEqual(len(h.workers), 1)
 
-    def test_default_replay_remains_edge_and_local_replay_stays_text_only(self):
-        with self.host() as h:
+    def test_antonio_replay_uses_edge_and_local_replay_stays_text_only(self):
+        with self.host(audio={"tts_backend": "antonio"}) as h:
             h.app.last_answer = "Synthetic replay answer"
             h.app.replay()
             h.app.speaker.say.assert_called_once_with("Synthetic replay answer")
@@ -187,7 +187,7 @@ class SelectedSpeechRouteTests(unittest.TestCase):
             h.app.replay()
             h.app.speaker.say.assert_not_called()
             h.speech_factory.assert_not_called()
-            self.assertIn("nenhuma voz alternativa", h.app.speech_status.get())
+            self.assertEqual(h.app.speech_status.get(), "Synthetic invalid selected voice")
 
     def test_live_explicit_selection_passes_owner_created_external_speech(self):
         with self.host(selected=True) as h:

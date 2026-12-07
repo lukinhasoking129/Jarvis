@@ -14,9 +14,21 @@ import time
 
 class SelectedSpeech:
     def __init__(self, events, config, output_preference=None, *, signals=None,
-                 provider_factory=None, player=None, gain=None):
-        from local_providers.tts_voicestudio import validate_config
-        self.config = validate_config(copy.deepcopy(config))
+                 provider_factory=None, player=None, gain=None, engine='voicestudio'):
+        self.engine = engine
+        if engine == 'piper':
+            # Local Piper has no VoiceStudio profile; only the time limit is checked here.
+            seconds = config.get('timeout_seconds')
+            if type(seconds) not in (int, float) or not 1 <= seconds <= 600:
+                raise ValueError('Tempo limite da voz Piper inválido.')
+            self.config = copy.deepcopy(config)
+        else:
+            from local_providers.tts_voicestudio import validate_config
+            self.config = validate_config(copy.deepcopy(config))
+        self._name = 'Piper' if engine == 'piper' else 'OmniVoice'
+        self._wait_note = '' if engine == 'piper' else ' Parar cancela a espera, não a inferência no servidor.'
+        self._error_tail = (' Sem repetição nem troca automática.' if engine == 'piper'
+                            else ' A geração no VoiceStudio pode continuar; sem repetição nem troca automática.')
         self.events = events
         self.output_preference = copy.deepcopy(output_preference)
         self.signals = signals
@@ -141,11 +153,15 @@ class SelectedSpeech:
             if not text:
                 success = True
                 return
-            self._emit(token, 'speech_status', f'Gerando trecho 1/{total_chunks} · OmniVoice local. Limite total {self.config["timeout_seconds"]:.0f}s; texto preservado. Parar cancela a espera, não a inferência no servidor.')
+            self._emit(token, 'speech_status', f'Gerando trecho 1/{total_chunks} · {self._name} local. Limite total {self.config["timeout_seconds"]:.0f}s; texto preservado.{self._wait_note}')
             factory = self._factory
             if factory is None:
-                from local_providers.tts_voicestudio import VoiceStudioTTS
-                factory = VoiceStudioTTS
+                if self.engine == 'piper':
+                    from local_providers.tts_piper import PiperTTS
+                    factory = PiperTTS
+                else:
+                    from local_providers.tts_voicestudio import VoiceStudioTTS
+                    factory = VoiceStudioTTS
             provider = factory(copy.deepcopy(self.config))
             player = self._player
             if player is None:
@@ -166,7 +182,7 @@ class SelectedSpeech:
                             with self._lock:
                                 if token != self.generation or self._closed or stop_event.is_set():
                                     return
-                                self._emit(token, 'speech_status', f'OmniVoice falando trecho {received_chunks}/{max(total_chunks, received_chunks)} · decorrido {time.monotonic()-started_at:.1f}s.')
+                                self._emit(token, 'speech_status', f'{self._name} falando trecho {received_chunks}/{max(total_chunks, received_chunks)} · decorrido {time.monotonic()-started_at:.1f}s.')
                                 if self.signals is not None:
                                     self.signals.playback(key, True)
                         def on_level(level):
@@ -193,7 +209,7 @@ class SelectedSpeech:
                         if played_chunks < total_chunks:
                             self._emit(token, 'speech_status', f'Trecho {played_chunks}/{total_chunks} reproduzido; aguardando trecho {played_chunks+1}/{total_chunks} · {time.monotonic()-started_at:.1f}s decorridos. O limite é da fala inteira.')
             success = True
-            self._emit(token, 'speech_status', f'Voz OmniVoice concluída em {time.monotonic()-started_at:.1f}s.')
+            self._emit(token, 'speech_status', f'Voz {self._name} concluída em {time.monotonic()-started_at:.1f}s.')
         except asyncio.CancelledError:
             stop_event.set()
             raise
@@ -201,7 +217,7 @@ class SelectedSpeech:
             from local_providers.tts_voicestudio import VoiceStudioError
             timed_out = isinstance(error, TimeoutError) or (isinstance(error, VoiceStudioError) and 'timed out' in str(error))
             reason = 'limite de espera atingido' if timed_out else 'falha de síntese ou reprodução'
-            self._emit(token, 'speech_status', f'OmniVoice: {reason}; {played_chunks}/{max(total_chunks, received_chunks)} trechos reproduzidos. O restante não foi concluído; texto integral preservado. A geração no VoiceStudio pode continuar; sem repetição nem troca automática.')
+            self._emit(token, 'speech_status', f'{self._name}: {reason}; {played_chunks}/{max(total_chunks, received_chunks)} trechos reproduzidos. O restante não foi concluído; texto integral preservado.{self._error_tail}')
         finally:
             try:
                 if provider is not None:
@@ -215,6 +231,6 @@ class SelectedSpeech:
                             await cleanup
             except Exception:
                 success = False
-                self._emit(token, 'speech_status', 'OmniVoice: falha ao encerrar a saída local; sem troca automática de motor.')
+                self._emit(token, 'speech_status', f'{self._name}: falha ao encerrar a saída local; sem troca automática de motor.')
             finally:
                 self._emit(token, 'speech_done', (token, success))

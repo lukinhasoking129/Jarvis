@@ -340,5 +340,12 @@ class AudioDialogTests(unittest.TestCase):
         self.app.apply_voice_preferences.assert_not_called()
 
 
+class PiperLabelTests(unittest.TestCase):
+    def test_rotulo_piper_sem_modo_local(self):
+        source = (Path(__file__).resolve().parent.parent / "voice_integration.py").read_text(encoding="utf-8")
+        self.assertIn('text="Voz Piper (no computador)"', source)
+        self.assertNotIn("usada no modo local", source)
+
+
 if __name__ == "__main__":
     unittest.main()

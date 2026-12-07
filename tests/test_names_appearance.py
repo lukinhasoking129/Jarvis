@@ -1,9 +1,12 @@
 """Nome do usuário em appearance (dados, acessores, cache) e na validação do comando da Central.
 
-Nada aqui grava em disco: save é substituído por mock e load é substituído quando preciso.
+Nada aqui grava em disco fora de pasta temporária: save é substituído por mock e load é substituído
+quando preciso. A classe de arquivo estragado usa uma pasta temporária própria.
 """
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -89,6 +92,42 @@ class UserNameCacheTests(unittest.TestCase):
         with patch('appearance.save') as save:
             self.assertFalse(appearance.apply(app, {'user_name': 'Ana'}))
             save.assert_not_called()
+
+
+class BrokenAppearanceFileTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.target = Path(self._tmp.name) / 'appearance.json'
+        self.broken = self.target.with_name('appearance.json.estragado')
+
+    def test_broken_file_is_copied_before_overwrite(self):
+        old_bytes = b'{ isto nao e json'
+        self.target.write_bytes(old_bytes)
+        appearance.save({'name': 'Sexta'}, path=self.target)
+        self.assertEqual(old_bytes, self.broken.read_bytes())
+        self.assertEqual('Sexta', json.loads(self.target.read_text(encoding='utf-8'))['name'])
+
+    def test_valid_file_makes_no_broken_copy(self):
+        self.target.write_text(json.dumps({'name': 'Antiga'}), encoding='utf-8')
+        appearance.save({'name': 'Sexta'}, path=self.target)
+        self.assertFalse(self.broken.exists())
+        self.assertEqual('Sexta', json.loads(self.target.read_text(encoding='utf-8'))['name'])
+
+    def test_missing_file_makes_no_broken_copy(self):
+        appearance.save({'name': 'Sexta'}, path=self.target)
+        self.assertFalse(self.broken.exists())
+        self.assertTrue(self.target.exists())
+
+    def test_apply_notifies_when_disk_write_fails(self):
+        app = SimpleNamespace(_central_appearance=dict(appearance.normalize({})))
+        message = 'Não consegui gravar a aparência em disco; ela vale só até fechar o Jarvis.'
+        with patch.object(appearance, '_current', None), \
+                patch('appearance.save', side_effect=OSError('disco cheio')), \
+                patch('appearance._notify') as notify:
+            self.assertTrue(appearance.apply(app, {'name': 'Sexta'}))
+            notify.assert_called_once_with(app, message)
+            self.assertEqual('Sexta', app._central_appearance['name'])
 
 
 class UserNameCommandTests(unittest.TestCase):

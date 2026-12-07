@@ -2,10 +2,10 @@
 // Partes montadas pela tela (extras {mount, update, unmount}, central_settings.js):
 //   namesExtra: nome do assistente, seu nome e o bloco de ativação por voz (seção Você);
 //   cityExtra:  título e avisos de "Sua cidade" (seção Você; a busca e a lista são da própria tela);
-//   lookExtra:  logo, cor do logo, paletas, cores, Restaurar padrão e Reduzir movimento (seção Aparência);
+//   lookExtra:  logo, cor do logo, paletas, cores, Restaurar padrão e Movimento da Central (seção Aparência);
 //   wakeExtra:  o bloco de ativação sozinho (seção Ativação, extra 'wake').
 // central_web.js importa daqui os padrões e a limpeza, e entrega em deps.look o que só ele tem: a
-// aparência salva, a prévia na tela, o logo e a preferência de movimento (que continua no localStorage).
+// aparência salva, a prévia na tela, o logo e a escolha de movimento (que fica guardada no programa).
 // Salvar usa os canais de sempre: comando appearance (só o que mudou), logo_reset, wake_train e
 // POST /api/logo. A prévia vale enquanto a seção está aberta; sair sem salvar volta ao salvo (unmount).
 
@@ -131,6 +131,16 @@ function textRow(id, label, hint) {
     else { input.removeAttribute('aria-invalid'); input.setAttribute('aria-describedby', `${id}-hint`); }
   };
   return { row, input, setError };
+}
+// Linha de escolha (lista suspensa): options = [[valor, texto]]; o select fica em select.
+function selectRow(id, label, hint, options) {
+  const labelId = `${id}-label`, hintId = `${id}-hint`;
+  const select = h('select', { class: 'st-select', id, 'aria-labelledby': labelId, 'aria-describedby': hintId },
+    ...options.map(([value, text]) => h('option', { value, text })));
+  const row = h('div', { class: 'st-row', 'data-kind': 'choice' },
+    h('div', { class: 'st-row-text' }, h('label', { class: 'st-label', id: labelId, for: id, text: label }), h('p', { class: 'st-hint', id: hintId, text: hint })),
+    h('div', { class: 'st-control' }, select));
+  return { row, select };
 }
 // Linha com interruptor (o mesmo da tela); extra = controle ao lado do interruptor.
 function switchRow(id, label, hint, extra = null) {
@@ -369,8 +379,9 @@ export const lookExtra = extra((el, api) => {
   // Restaurar padrão só muda o rascunho: nada sai antes do Salvar.
   const restore = h('button', { type: 'button', class: 'st-button' }, icon('undo'), h('span', { text: 'Restaurar padrão' }));
   const save = saveBar(restore);
-  // Movimento: muda na hora, como o botão da Central, e fica guardado no navegador.
-  const motion = switchRow('settings-x-motion', 'Reduzir movimento', 'Deixa a animação mais calma. Muda na hora e fica guardada neste navegador.');
+  // Movimento da Central: muda na hora e a escolha fica guardada no programa.
+  const motion = selectRow('settings-x-motion', 'Movimento da Central', 'Muda na hora e continua assim quando você abrir o Jarvis de novo. "Seguir o Windows" usa a opção "Mostrar animações no Windows".',
+    [['sistema', 'Seguir o Windows'], ['reduzido', 'Sempre reduzido'], ['normal', 'Sempre animado']]);
   el.append(
     h('div', { class: 'ap-form' }, h('h4', { class: 'st-group-title', text: 'Logo' }), logo, tintRow.row, ...groups, save.bar, save.error),
     h('div', { class: 'st-group' }, h('h4', { class: 'st-group-title', text: 'Movimento' }), motion.row));
@@ -397,7 +408,7 @@ export const lookExtra = extra((el, api) => {
     for (const { button, preset } of presets) button.setAttribute('aria-pressed', String(preset.accent === next.accent && preset.core === next.core));
     const pending = Object.keys(changes()).length > 0 || logoDraft !== null;
     save.show(busy ? 'saving' : pending ? 'dirty' : saved ? 'saved' : 'idle', failure);
-    motion.set(look.reducedMotion());
+    motion.select.value = look.motion();
   };
   const edited = () => {
     touched = true;
@@ -464,7 +475,7 @@ export const lookExtra = extra((el, api) => {
     edited();
   });
   save.button.addEventListener('click', () => void submit());
-  motion.button.addEventListener('click', () => { look.toggleMotion(); refresh(); });
+  motion.select.addEventListener('change', () => { look.setMotion(motion.select.value); refresh(); });
   fill();
   return {
     update() {
