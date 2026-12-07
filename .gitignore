@@ -11,6 +11,7 @@ Jarvis Central-win32-x64/
 tmp*/
 # Personal data, reports, models, credentials and session-bearing configs
 data/
+memoria/
 archive/
 reports/
 validation_*/
