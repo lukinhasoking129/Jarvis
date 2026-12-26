@@ -546,8 +546,10 @@ function renderGraphLegend() {
 // Resumo mostrado na linha do cabeçalho com o bloco Sistema recolhido: só as partes com dado.
 function systemSummaryText(system) {
   const parts = [];
+  const pcTemp = system.temps?.cpu_c;
+  if (typeof pcTemp === 'number' && Number.isFinite(pcTemp)) parts.push(`PC ${Math.round(pcTemp)}°C`);
   const temp = system.weather?.temp_c;
-  if (typeof temp === 'number' && Number.isFinite(temp)) parts.push(`${Math.round(temp)}°C`);
+  if (typeof temp === 'number' && Number.isFinite(temp)) parts.push(`Fora ${Math.round(temp)}°C`);
   const cpu = system.cpu?.percent;
   if (typeof cpu === 'number' && Number.isFinite(cpu)) parts.push(`CPU ${Math.round(cpu)}%`);
   const ram = system.ram?.percent;
@@ -625,18 +627,15 @@ function updateSystemPanel(system) {
     }
   }
 
-  // Temperatures: só aparece o que tem valor real. Sem nenhum valor, a linha inteira some.
-  const tempsRow = ui.systemCpuTemp?.closest('.system-temps');
-  const tempsDivider = tempsRow?.previousElementSibling;
+  // Temperatures: a linha do PC aparece sempre; sem leitura do processador, diz o porquê.
   const temps = system.temps || {};
   const cpuTemp = typeof temps.cpu_c === 'number' && Number.isFinite(temps.cpu_c) ? temps.cpu_c : null;
   const gpuTemp = typeof temps.gpu_c === 'number' && Number.isFinite(temps.gpu_c) ? temps.gpu_c : null;
   const anyTemp = cpuTemp !== null || gpuTemp !== null;
-  if (tempsRow) tempsRow.hidden = !anyTemp;
-  if (tempsDivider?.classList.contains('system-divider')) tempsDivider.hidden = !anyTemp;
   if (ui.systemCpuTemp) {
-    ui.systemCpuTemp.hidden = cpuTemp === null;
-    ui.systemCpuTemp.textContent = cpuTemp !== null ? `${cpuTemp.toFixed(1)}°C` : '';
+    ui.systemCpuTemp.hidden = false;
+    ui.systemCpuTemp.textContent = cpuTemp !== null ? `${cpuTemp.toFixed(1)}°C` : 'sem leitura';
+    ui.systemCpuTemp.title = cpuTemp !== null ? '' : 'Para ler a temperatura do processador, o LibreHardwareMonitor precisa estar aberto';
     ui.systemCpuTemp.classList.toggle('alert', cpuTemp !== null && cpuTemp > 80);
   }
   if (ui.systemGpuTemp) {
@@ -2481,7 +2480,7 @@ function rebuildGraph() {
   for(const [gkey,center] of groupCenters) {
     const sub=isSub(gkey);
     const label=el('span',`node-label group-center-label${sub?' subgroup-label':''}`,groupName(gkey).toLocaleUpperCase('pt-BR'));
-    label.style.fontSize = depthOf(gkey)>=2?'9px':sub?'10px':'13px';
+    label.style.fontSize = depthOf(gkey)>=2?'11px':sub?'12px':'13px';
     label.style.fontWeight = '600';
     label.style.letterSpacing = sub?'1.2px':'2px';
     label.style.color = '#e8f4fc';

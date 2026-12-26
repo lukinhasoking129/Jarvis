@@ -202,6 +202,26 @@ class LhmBackoffTests(SensorTestCase):
         self.assertEqual(wmi_mock.WMI.call_count, attempts * 2, 'retry at 30 s')
 
 
+class LhmDistanceTests(SensorTestCase):
+
+    def test_distance_to_tjmax_is_not_a_cpu_temperature(self):
+        sensors = [
+            SimpleNamespace(SensorType='Temperature', Name='CPU Package', Value=55.0),
+            SimpleNamespace(SensorType='Temperature', Name='Core #1 Distance to TjMax', Value=60.0),
+        ]
+        wmi_mock = mock.Mock()
+        wmi_mock.WMI.return_value.Sensor.return_value = sensors
+        patches = [mock.patch.object(system_metrics, 'WMI_AVAILABLE', True),
+                   mock.patch.object(system_metrics, 'wmi', wmi_mock),
+                   mock.patch.object(system_metrics, 'PSUTIL_AVAILABLE', False)]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        self.metrics._collect_temps()
+        self.assertEqual(self.metrics._data['temps']['cpu_c'], 55.0)
+
+
 class LocationConfigTests(unittest.TestCase):
     """Cidade do config.json: sempre em $TEMP, nunca no ~/.jarvis real."""
 

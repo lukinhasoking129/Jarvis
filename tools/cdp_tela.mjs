@@ -5,11 +5,12 @@
 //   node tools/cdp_tela.mjs clicar "<texto>" [porta]  clica no primeiro elemento visível com esse texto
 //   node tools/cdp_tela.mjs clicar "#id" [porta]      clica pelo id (exato; prefira este)
 //   node tools/cdp_tela.mjs texto [porta]             texto visível da página (até 4000 caracteres)
+//   node tools/cdp_tela.mjs foto <arq.png> [LxA] [porta]  salva a foto da página; com LxA, desenha nesse tamanho
 // Nunca imprime a URL da página: ela carrega o token da sessão.
 // Sem dependências: usa fetch e WebSocket do Node 22+.
 
-const [cmd = 'ler', a1, a2] = process.argv.slice(2);
-const port = Number((cmd === 'clicar' ? a2 : a1) || process.env.JARVIS_CDP_PORT || 9333);
+const [cmd = 'ler', a1, a2, a3] = process.argv.slice(2);
+const port = Number((cmd === 'clicar' ? a2 : cmd === 'foto' ? a3 : a1) || process.env.JARVIS_CDP_PORT || 9333);
 
 async function pageSocket() {
   let list;
@@ -23,20 +24,56 @@ async function pageSocket() {
   return page.webSocketDebuggerUrl;
 }
 
-function evaluate(wsUrl, expression) {
+// Abre uma conexão e roda os passos em ordem; tudo fecha em 15 s no máximo.
+function withSession(wsUrl, steps) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsUrl);
-    const timer = setTimeout(() => { ws.close(); reject(new Error('CDP não respondeu em 10 s.')); }, 10000);
+    const ws = new WebSocket(wsUrl), pending = new Map();
+    let next = 0;
+    const timer = setTimeout(() => { ws.close(); reject(new Error('CDP não respondeu em 15 s.')); }, 15000);
+    const send = (method, params = {}) => new Promise((ok, bad) => {
+      const id = ++next; pending.set(id, { ok, bad }); ws.send(JSON.stringify({ id, method, params }));
+    });
     ws.onerror = () => { clearTimeout(timer); reject(new Error('Falha ao conectar no CDP.')); };
-    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate',
-      params: { expression, returnByValue: true, awaitPromise: true } }));
     ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.id !== 1) return;
-      clearTimeout(timer); ws.close();
-      if (msg.result?.exceptionDetails) reject(new Error(msg.result.exceptionDetails.text));
-      else resolve(msg.result?.result?.value);
+      const msg = JSON.parse(ev.data), p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      msg.error ? p.bad(new Error(msg.error.message)) : p.ok(msg.result);
     };
+    ws.onopen = () => steps(send).then(resolve, reject).finally(() => { clearTimeout(timer); ws.close(); });
+  });
+}
+
+function evaluate(wsUrl, expression) {
+  return withSession(wsUrl, async (send) => {
+    const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
+    return r.result?.value;
+  });
+}
+
+// foto <arquivo.png> [LxA]: com LxA, a página se desenha nesse tamanho só durante a foto (a janela real não muda;
+// o override some ao fechar a conexão).
+async function photo(wsUrl, file, size) {
+  if (!file || !file.toLowerCase().endsWith('.png')) throw new Error('Uso: foto <arquivo.png> [LxA]');
+  const m = size ? /^(\d{2,4})x(\d{2,4})$/.exec(size) : null;
+  if (size && !m) throw new Error('Tamanho inválido. Use, por exemplo, 800x600.');
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { dirname } = await import('node:path');
+  return withSession(wsUrl, async (send) => {
+    if (m) {
+      await send('Emulation.setDeviceMetricsOverride', { width: +m[1], height: +m[2], deviceScaleFactor: 1, mobile: false });
+      await new Promise((r) => setTimeout(r, 400));   // deixa a página refazer o layout
+    }
+    try {
+      const seen = (await send('Runtime.evaluate', { expression: 'innerWidth + "x" + innerHeight', returnByValue: true })).result.value;
+      const png = Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
+      mkdirSync(dirname(file) || '.', { recursive: true });
+      writeFileSync(file, png);
+      return `salvei ${file}: imagem ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}, a página viu ${seen}`;
+    } finally {
+      if (m) await send('Emulation.clearDeviceMetricsOverride');
+    }
   });
 }
 
@@ -66,12 +103,13 @@ const expressions = {
   })()`,
 };
 
-if (!expressions[cmd]) {
-  console.error('Comando desconhecido. Use: ler | clicar "<texto>" | texto');
+if (!expressions[cmd] && cmd !== 'foto') {
+  console.error('Comando desconhecido. Use: ler | clicar "<texto>" | texto | foto <arquivo.png> [LxA]');
   process.exit(2);
 }
 try {
-  console.log(await evaluate(await pageSocket(), expressions[cmd]));
+  const ws = await pageSocket();
+  console.log(cmd === 'foto' ? await photo(ws, a1, a2) : await evaluate(ws, expressions[cmd]));
 } catch (err) {
   console.error(err.message);
   process.exit(1);

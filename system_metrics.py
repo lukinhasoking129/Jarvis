@@ -618,7 +618,8 @@ class SystemMetrics:
                 try:
                     sensors = c.Sensor()
                     for sensor in sensors:
-                        if sensor.SensorType == 'Temperature':
+                        # "Distance to TjMax" é a folga até o limite, não a temperatura.
+                        if sensor.SensorType == 'Temperature' and 'distance' not in sensor.Name.lower():
                             name = sensor.Name.lower()
                             val = float(sensor.Value)
                             if 'cpu' in name or 'package' in name or 'core' in name:
